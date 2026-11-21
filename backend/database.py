@@ -9,6 +9,7 @@ import json
 import hashlib
 import sqlite3
 import pickle
+import shutil
 import threading
 import queue
 import time
@@ -36,12 +37,29 @@ DATASET_EFTA_RANGES = {
 }
 
 
+def embedding_metadata(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """The vector-store metadata row for a document dict with id and text."""
+    return {
+        "doc_id": doc["id"],
+        "filename": doc.get("filename", "Unknown"),
+        "category": doc.get("category", "Unknown"),
+        "text": doc["text"][:500],
+    }
+
+
 def dataset_for_efta(efta_num: int) -> int:
     """Return the dataset number (1-12) an EFTA number falls in, or 0 if none."""
     for ds, (lo, hi) in DATASET_EFTA_RANGES.items():
         if lo <= efta_num <= hi:
             return ds
     return 0
+
+
+# doj_manifest has one row per (filename, dataset_num), and DOJ lists a few files in
+# two data sets (e.g. EFTA02205655 in both 10 and 11). Joining on filename alone
+# returned such a document twice in exports, so the join also matches the data set
+# number from the document's own "Data Set N" subcategory ("Data Set " is 9 chars).
+_MANIFEST_DS_OF_DOC = "CAST(SUBSTR(d.subcategory, 10) AS INTEGER)"
 
 
 # Public listings/searches/counts must EXCLUDE archived (older) EFTA versions.
@@ -3142,6 +3160,7 @@ class Database:
                     JOIN documents d ON documents_fts.id = d.id
                     LEFT JOIN hidden_categories hc ON d.category = hc.category
                     LEFT JOIN doj_manifest dm ON d.filename = dm.filename
+                        AND dm.dataset_num = {_MANIFEST_DS_OF_DOC}
                     WHERE documents_fts MATCH ?
                 """
                 params.append(search_query)
@@ -3160,6 +3179,7 @@ class Database:
                     JOIN documents_fts fts ON d.id = fts.id
                     LEFT JOIN hidden_categories hc ON d.category = hc.category
                     LEFT JOIN doj_manifest dm ON d.filename = dm.filename
+                        AND dm.dataset_num = {_MANIFEST_DS_OF_DOC}
                     WHERE documents_fts MATCH ?
                 """
                 escaped_keyword = keyword.replace('"', '""')
@@ -3178,6 +3198,7 @@ class Database:
                     FROM documents d
                     LEFT JOIN hidden_categories hc ON d.category = hc.category
                     LEFT JOIN doj_manifest dm ON d.filename = dm.filename
+                        AND dm.dataset_num = {_MANIFEST_DS_OF_DOC}
                 """
                 # Exclude hidden
                 conditions.append("(d.is_hidden IS NULL OR d.is_hidden = 0)")
@@ -3637,8 +3658,17 @@ class VectorStore:
 
         self._load()
     
+    def _disk_stamp(self):
+        """(mtime, size) of the metadata file, to notice another process saving."""
+        try:
+            st = self.metadata_file.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            return None
+
     def _load(self):
         """Load metadata from disk; embeddings are loaded lazily on first search."""
+        self._loaded_stamp = self._disk_stamp()
         if self.embeddings_file.exists() and self.metadata_file.exists():
             try:
                 with open(self.metadata_file, 'rb') as f:
@@ -3670,26 +3700,84 @@ class VectorStore:
                 self._embeddings_norms = np.linalg.norm(self._embeddings_matrix, axis=1)
                 self._embedding_count = self._embeddings_matrix.shape[0]
             del raw
+            if self._embedding_count != len(self.metadata):
+                # Saved by another process after our metadata was read: re-read it so
+                # row i of the matrix and metadata[i] describe the same document.
+                with open(self.metadata_file, 'rb') as f:
+                    self.metadata = pickle.load(f)
+                self._loaded_stamp = self._disk_stamp()
+                print(f"Re-read vector metadata ({len(self.metadata)} rows) to match the matrix")
             print(f"Loaded embeddings matrix ({self._embedding_count} vectors)")
             return self._embeddings_matrix is not None
         except Exception as e:
             print(f"Error loading embeddings matrix: {e}")
             return False
     
+    # -- writes -------------------------------------------------------------
+    # The loaded matrix is the only copy of the stored vectors. _load() reads just the
+    # metadata, so every write first loads the matrix: writing from an empty in-memory
+    # list used to save only the new vectors over the whole store while the metadata
+    # still listed every document (and misaligned search results with it).
+
+    def _matrix_for_write(self) -> Optional[np.ndarray]:
+        """The stored vectors as an (n, dim) array, loaded if needed; None if the store
+        is empty. Raises rather than let a write go ahead out of step with metadata."""
+        if self._embeddings_matrix is None and self.embeddings_file.exists():
+            with self._matrix_lock:
+                self._load_matrix_locked()
+            if self._embeddings_matrix is None and self.metadata:
+                raise RuntimeError("could not load the existing embeddings; refusing to write")
+        m = self._embeddings_matrix
+        rows = 0 if m is None else m.shape[0]
+        if rows != len(self.metadata):
+            raise RuntimeError(f"vector store is out of step ({rows} vectors, "
+                               f"{len(self.metadata)} metadata rows); refusing to write")
+        return m
+
+    def _set_matrix(self, m: Optional[np.ndarray]) -> None:
+        self.embeddings = []
+        self._embeddings_matrix = m
+        self._embeddings_norms = None if m is None else np.linalg.norm(m, axis=1)
+        self._embedding_count = 0 if m is None else m.shape[0]
+
+    def add_embeddings(self, metadatas: List[Dict[str, Any]], vectors, save: bool = True) -> int:
+        """Append precomputed vectors (one row per metadata dict, each with a doc_id).
+        Returns the number added."""
+        vectors = np.asarray(vectors, dtype=np.float32)
+        if vectors.ndim == 1:
+            vectors = vectors.reshape(1, -1)
+        if vectors.shape[0] != len(metadatas):
+            raise ValueError(f"{vectors.shape[0]} vectors for {len(metadatas)} metadata rows")
+        if not metadatas:
+            return 0
+        m = self._matrix_for_write()
+        if m is not None and m.shape[1] != vectors.shape[1]:
+            raise ValueError(f"vector size {vectors.shape[1]} does not match the store's {m.shape[1]}")
+        self.metadata.extend(metadatas)
+        self._set_matrix(vectors.copy() if m is None else np.vstack([m, vectors]))
+        if save:
+            self._save()
+        return len(metadatas)
+
     def _save(self):
-        """Save embeddings to disk"""
-        embs_to_save = self.embeddings if self.embeddings else (
-            [row for row in self._embeddings_matrix] if self._embeddings_matrix is not None else []
-        )
-        with open(self.embeddings_file, 'wb') as f:
+        """Save embeddings and metadata to disk. Each file is written to a temporary
+        name and swapped in, so a reader never sees a half-written pickle."""
+        if self._disk_stamp() != self._loaded_stamp:
+            # Another process (an offline ingest, say) saved since this copy was loaded:
+            # writing now would put back the older vectors over its work.
+            raise RuntimeError("vector store changed on disk since it was loaded; "
+                               "reload it before writing")
+        m = self._matrix_for_write()
+        embs_to_save = [row for row in m] if m is not None else []
+        tmp_e = self.embeddings_file.with_name(self.embeddings_file.name + ".tmp")
+        tmp_m = self.metadata_file.with_name(self.metadata_file.name + ".tmp")
+        with open(tmp_e, 'wb') as f:
             pickle.dump(embs_to_save, f)
-        with open(self.metadata_file, 'wb') as f:
+        with open(tmp_m, 'wb') as f:
             pickle.dump(self.metadata, f)
-        if self.embeddings:
-            self._embeddings_matrix = np.array(self.embeddings, dtype=np.float32)
-            self._embeddings_norms = np.linalg.norm(self._embeddings_matrix, axis=1)
-        elif self._embeddings_matrix is not None:
-            self._embeddings_norms = np.linalg.norm(self._embeddings_matrix, axis=1)
+        os.replace(tmp_e, self.embeddings_file)
+        os.replace(tmp_m, self.metadata_file)
+        self._loaded_stamp = self._disk_stamp()
     
     def _get_model(self):
         """Lazy load the embedding model with GPU support"""
@@ -3727,17 +3815,13 @@ class VectorStore:
         """Remove embeddings for the given document IDs. Returns number removed."""
         if not doc_ids:
             return 0
-        kept_embeddings = []
-        kept_metadata = []
-        removed = 0
-        for i, m in enumerate(self.metadata):
-            if m.get("doc_id") in doc_ids:
-                removed += 1
-            else:
-                kept_embeddings.append(self.embeddings[i])
-                kept_metadata.append(m)
-        self.embeddings = kept_embeddings
-        self.metadata = kept_metadata
+        matrix = self._matrix_for_write()
+        keep = [m.get("doc_id") not in doc_ids for m in self.metadata]
+        removed = keep.count(False)
+        if not removed:
+            return 0
+        self.metadata = [m for m, k in zip(self.metadata, keep) if k]
+        self._set_matrix(matrix[np.array(keep, dtype=bool)] if self.metadata else None)
         self._save()
         return removed
     
@@ -3751,37 +3835,30 @@ class VectorStore:
         text = text[:8000]
         
         # Generate embedding
-        embedding = model.encode(text, convert_to_numpy=True)
-        
-        # Check if document already exists
+        embedding = np.asarray(model.encode(text, convert_to_numpy=True), dtype=np.float32)
+        meta = {**metadata, "doc_id": doc_id, "text": text[:500]}
+
+        # Replace in place if the document already has a vector (caller saves)
+        matrix = self._matrix_for_write()
         for i, m in enumerate(self.metadata):
             if m.get("doc_id") == doc_id:
-                self.embeddings[i] = embedding
-                self.metadata[i] = {**metadata, "doc_id": doc_id, "text": text[:500]}
+                matrix[i] = embedding
+                self.metadata[i] = meta
+                self._set_matrix(matrix)
                 return
-        
-        self.embeddings.append(embedding)
-        self.metadata.append({**metadata, "doc_id": doc_id, "text": text[:500]})
-    
-    def add_batch(self, documents: List[Dict[str, Any]]):
-        """Add multiple documents efficiently"""
+
+        self.add_embeddings([meta], embedding, save=False)
+
+    def add_batch(self, documents: List[Dict[str, Any]], save: bool = True):
+        """Add multiple documents efficiently. Pass save=False to batch several calls
+        and call _save() once: each save rewrites the whole store."""
         model = self._get_model()
         if model is None or not documents:
             return
-        
+
         texts = [d["text"][:8000] for d in documents]
         embeddings = model.encode(texts, convert_to_numpy=True, show_progress_bar=True)
-        
-        for i, doc in enumerate(documents):
-            self.embeddings.append(embeddings[i])
-            self.metadata.append({
-                "doc_id": doc["id"],
-                "filename": doc.get("filename", "Unknown"),
-                "category": doc.get("category", "Unknown"),
-                "text": doc["text"][:500]
-            })
-        
-        self._save()
+        self.add_embeddings([embedding_metadata(doc) for doc in documents], embeddings, save=save)
     
     def search(self, query: str, n_results: int = 10,
                category: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -3826,6 +3903,9 @@ class VectorStore:
         if self._embeddings_matrix is not None:
             return self._embeddings_matrix.shape[0]
         return getattr(self, '_embedding_count', len(self.embeddings))
+
+
+VECTOR_SAVE_EVERY_BATCHES = 40  # x 256 documents per batch
 
 
 def build_index(base_path: str, force: bool = False, 
@@ -4034,9 +4114,12 @@ def build_index(base_path: str, force: bool = False,
             db_batch = []
         
         if len(vector_batch) >= batch_size:
-            vector_store.add_batch(vector_batch)
+            vector_store.add_batch(vector_batch, save=False)
             embedding_batches_done += 1
             vector_batch = []
+            # Each save rewrites the whole store, so save every ~10k documents, not every batch
+            if embedding_batches_done % VECTOR_SAVE_EVERY_BATCHES == 0:
+                vector_store._save()
             
             # Call embedding progress callback
             if embedding_progress_callback:
@@ -4049,8 +4132,10 @@ def build_index(base_path: str, force: bool = False,
     if db_batch:
         db.insert_documents_batch(db_batch)
     if vector_batch:
-        vector_store.add_batch(vector_batch)
+        vector_store.add_batch(vector_batch, save=False)
         embedding_batches_done += 1
+    if embedding_batches_done:
+        vector_store._save()
         
         # Final embedding progress callback
         if embedding_progress_callback:
@@ -4062,6 +4147,149 @@ def build_index(base_path: str, force: bool = False,
     print(f"\nIndexing complete!")
     print(f"  SQLite documents: {db.get_stats()['total_documents']}")
     print(f"  Vector embeddings: {vector_store.get_count()}")
+
+
+INGEST_INDEX_FILES = {"index.json", "image_index.json", "media_index.json",
+                      "failed_pdf_files.json", "failed_media_files.json"}
+
+
+def _default_file_exists(base_path: Path):
+    """A check that a document's file can be served: on local disk, or in R2 when R2
+    is configured (`documents.path` doubles as the object key)."""
+    import storage
+
+    storage.configure(base_path)
+
+    def exists(rel_path: str) -> bool:
+        if (base_path / rel_path).is_file():
+            return True
+        return storage.enabled() and storage.remote_size(rel_path) is not None
+
+    return exists
+
+
+def ingest_batch(batch_dir: str, base_path: str, db: "Database" = None,
+                 vector_store: "VectorStore" = None, file_exists=None,
+                 insert_chunk: int = 500) -> Dict[str, Any]:
+    """Index one prepared batch of new documents without touching anything else.
+
+    Batch layout (made on the machine that downloaded and extracted the files):
+        <batch>/extracted_text/<id>.json   extractor output, one per document
+        <batch>/embeddings.npy             optional float32 (n, dim) vectors, same model
+        <batch>/embedding_ids.json         optional list of doc ids, row order of the .npy
+
+    Unlike build_index it reads only the batch, never deletes anything, skips any
+    document whose id or path is already indexed, refuses documents whose file cannot
+    be found (locally or in R2), and saves the vector store once. Re-running it is
+    safe: the database and the vector store are each brought up to date independently.
+    """
+    batch = Path(batch_dir)
+    base = Path(base_path)
+    src_dir = batch / "extracted_text"
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"{src_dir} not found")
+    db = db or Database(str(base / "epstein.db"))
+    vector_store = vector_store or VectorStore(str(base / "vector_store"))
+    file_exists = file_exists or _default_file_exists(base)
+
+    summary = {"in_batch": 0, "not_documents": 0, "no_file": [], "already_in_db": 0,
+               "inserted": 0, "vectors_added": 0, "vectors_computed": 0}
+    docs = []
+    for jf in sorted(src_dir.glob("*.json")):
+        if jf.name in INGEST_INDEX_FILES or jf.name.startswith("index."):
+            continue
+        with open(jf) as f:
+            doc = json.load(f)
+        doc.setdefault("id", jf.stem)
+        path = doc.get("path") or ""
+        doc["filename"] = doc.get("filename") or Path(path).name or "unknown"
+        summary["in_batch"] += 1
+        if not path or is_non_document_entry(doc["id"], path, doc.get("category")):
+            summary["not_documents"] += 1
+            continue
+        if not file_exists(path):
+            summary["no_file"].append(path)
+            continue
+        docs.append((jf, doc))
+
+    # 1. database rows
+    existing_ids = db.get_indexed_doc_ids()
+    existing_paths = db.get_indexed_paths()
+    new_docs = [d for _, d in docs if d["id"] not in existing_ids and d["path"] not in existing_paths]
+    summary["already_in_db"] = len(docs) - len(new_docs)
+    for i in range(0, len(new_docs), insert_chunk):
+        db.insert_documents_batch(new_docs[i:i + insert_chunk])
+    summary["inserted"] = len(new_docs)
+    # A batch document whose path is already indexed under another id stays out of
+    # everything below: a vector or index entry for it would point at no database row.
+    in_db = existing_ids | {d["id"] for d in new_docs}
+    docs = [(jf, d) for jf, d in docs if d["id"] in in_db]
+
+    # 2. keep extracted_text complete, so a later rebuild (index --force) keeps them
+    dest_dir = base / "extracted_text"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    index_file = dest_dir / "index.json"
+    index = {"files": {}}
+    if index_file.exists():
+        with open(index_file) as f:
+            index = json.load(f)
+        index.setdefault("files", {})
+    added_to_index = 0
+    for jf, doc in docs:
+        dest = dest_dir / jf.name
+        if not dest.exists():
+            shutil.copy2(jf, dest)
+        if doc["id"] not in index["files"]:
+            index["files"][doc["id"]] = {
+                "filename": doc["filename"], "path": doc["path"],
+                "category": doc.get("category", "Unknown"),
+                "subcategory": doc.get("subcategory", ""),
+                "page_count": doc.get("page_count", 0),
+                "char_count": doc.get("char_count", 0),
+            }
+            added_to_index += 1
+    if added_to_index:
+        tmp = index_file.with_name(index_file.name + ".tmp")
+        with open(tmp, "w") as f:
+            json.dump(index, f)
+        os.replace(tmp, index_file)
+
+    # 3. vectors, for every batch document with enough text that has none yet
+    have_vectors = vector_store.get_indexed_doc_ids()
+    want = [d for _, d in docs
+            if d["id"] not in have_vectors and len(d.get("full_text") or "") > 100]
+    precomputed = {}
+    npy, ids_file = batch / "embeddings.npy", batch / "embedding_ids.json"
+    if npy.exists() and ids_file.exists():
+        matrix = np.load(npy)
+        with open(ids_file) as f:
+            ids = json.load(f)
+        if len(ids) != matrix.shape[0]:
+            raise ValueError(f"{len(ids)} ids for {matrix.shape[0]} precomputed vectors")
+        precomputed = {doc_id: matrix[i] for i, doc_id in enumerate(ids)}
+    metas, vectors, to_compute = [], [], []
+    for d in want:
+        meta = embedding_metadata({**d, "text": d["full_text"]})
+        if d["id"] in precomputed:
+            metas.append(meta)
+            vectors.append(precomputed[d["id"]])
+        else:
+            to_compute.append((d, meta))
+    if to_compute:
+        model = vector_store._get_model()
+        if model is None:
+            raise RuntimeError("no embedding model available to embed "
+                               f"{len(to_compute)} documents without precomputed vectors")
+        texts = [d["full_text"][:8000] for d, _ in to_compute]
+        computed = model.encode(texts, convert_to_numpy=True, show_progress_bar=True)
+        metas.extend(meta for _, meta in to_compute)
+        vectors.extend(computed)
+        summary["vectors_computed"] = len(to_compute)
+    if metas:
+        vector_store.add_embeddings(metas, np.vstack(vectors), save=False)
+        vector_store._save()
+    summary["vectors_added"] = len(metas)
+    return summary
 
 
 if __name__ == "__main__":

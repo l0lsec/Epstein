@@ -264,32 +264,72 @@ def setup_doj_disclosures(force=False, datasets=None):
         return False
 
 
+def r2_configured() -> bool:
+    """True when R2 credentials are set: document files then live in the bucket, and
+    a file missing from this disk says nothing about whether the document still exists."""
+    return all(os.getenv(k, "").strip()
+               for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"))
+
+
+# Deleting rows whose file is not on local disk is only safe for a few stray rows.
+# Past this share (or count), the far likelier cause is files that live elsewhere
+# (R2, an unmounted disk), so we refuse rather than wipe the archive.
+ORPHAN_DELETE_MAX_SHARE = 0.01
+ORPHAN_DELETE_MIN_LIMIT = 100
+
+
+def orphan_delete_refusal(missing: int, total: int) -> str:
+    """Why deleting `missing` of `total` rows for absent local files must not happen,
+    or "" when it may. EPSTEIN_ALLOW_MASS_CLEANUP=1 lifts the size cap (not the R2 rule)."""
+    if missing <= 0:
+        return ""
+    if r2_configured():
+        return "R2 is configured, so document files live in the bucket, not on this disk"
+    if os.getenv("EPSTEIN_ALLOW_MASS_CLEANUP", "").strip() == "1":
+        return ""
+    limit = max(ORPHAN_DELETE_MIN_LIMIT, int(total * ORPHAN_DELETE_MAX_SHARE))
+    if missing > limit:
+        return (f"{missing} of {total} rows have no local file (limit {limit}); that looks like "
+                f"files stored elsewhere, not stale rows. Set EPSTEIN_ALLOW_MASS_CLEANUP=1 to override")
+    return ""
+
+
 def cleanup_stale_documents():
     """Remove database entries for files that no longer exist"""
     import sqlite3
-    
+
     db_path = BASE_PATH / "epstein.db"
     if not db_path.exists():
         return 0
-    
+
+    if r2_configured():
+        print("  Skipping stale-entry cleanup: " + orphan_delete_refusal(1, 1))
+        return 0
+
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
-    
+
     # Get all documents
     cursor.execute("SELECT id, path, category FROM documents")
     documents = cursor.fetchall()
-    
+
     missing_ids = []
     categories_affected = {}
-    
+
     for doc in documents:
         file_path = BASE_PATH / doc['path']
         if not file_path.exists():
             missing_ids.append(doc['id'])
             cat = doc['category'] or 'Unknown'
             categories_affected[cat] = categories_affected.get(cat, 0) + 1
-    
+
+    refusal = orphan_delete_refusal(len(missing_ids), len(documents))
+    if refusal:
+        print(f"  ⚠ Not removing stale entries: {refusal}")
+        conn.close()
+        return 0
+
     if missing_ids:
         # Delete from FTS first
         for doc_id in missing_ids:
@@ -743,6 +783,9 @@ Adding new files (PDFs, audio, video):
   python run.py add /path/to/folder/                     # Add all supported files
   python run.py add /path/to/files --category "Evidence" # Add to specific category
 
+Indexing a prepared batch (extracted JSON + optional embeddings; files already in R2 or on disk):
+  python run.py ingest-batch /path/to/batch              # Adds only new documents, never deletes
+
 Database maintenance:
   python run.py fix-fts                                  # Rebuild FTS5 full-text search index
   python run.py cleanup-db                               # Remove orphaned/duplicate entries
@@ -762,10 +805,10 @@ Data Sources:
     )
     
     parser.add_argument("command", nargs="?", default="all",
-                        choices=["setup", "extract", "index", "server", "all", "add", "download", "fix-fts", "cleanup-db", "cleanup-duplicates", "rebuild-db", "generate-thumbnails"],
+                        choices=["setup", "extract", "index", "server", "all", "add", "download", "fix-fts", "cleanup-db", "cleanup-duplicates", "rebuild-db", "generate-thumbnails", "ingest-batch"],
                         help="Command to run")
     parser.add_argument("source", nargs="?", default=None,
-                        help="Source path for 'add' command (file or directory)")
+                        help="Source path for 'add' (file or directory) or 'ingest-batch' (batch directory)")
     parser.add_argument("--category", "-c", default=None,
                         help="Category folder for new documents (default: NewDocuments)")
     parser.add_argument("--force", action="store_true",
@@ -814,6 +857,34 @@ Data Sources:
         add_documents(args.source, category=args.category)
         sys.exit(0)
     
+    # Handle ingest-batch command
+    if args.command == "ingest-batch":
+        if not args.source:
+            print("✗ Error: Please provide a batch directory")
+            print("  Usage: python run.py ingest-batch /path/to/batch")
+            sys.exit(1)
+        sys.path.insert(0, str(BACKEND_PATH))
+        from database import ingest_batch
+        print("\n" + "="*60)
+        print(f"INGESTING BATCH: {args.source}")
+        print("="*60)
+        summary = ingest_batch(args.source, str(BASE_PATH))
+        print(f"  Documents in batch:      {summary['in_batch']}")
+        print(f"  Not documents (skipped): {summary['not_documents']}")
+        print(f"  Already in database:     {summary['already_in_db']}")
+        print(f"  Inserted:                {summary['inserted']}")
+        print(f"  Vectors added:           {summary['vectors_added']} "
+              f"({summary['vectors_computed']} computed here)")
+        if summary["no_file"]:
+            print(f"  ⚠ {len(summary['no_file'])} skipped: file not on disk or in R2, e.g.")
+            for p in summary["no_file"][:10]:
+                print(f"    - {p}")
+        if summary["vectors_added"]:
+            print("\n  The running server still holds the old stores. Reload them with the admin")
+            print("  reindex (POST /api/index/trigger: finds nothing new, then reloads) or a")
+            print("  service restart. Until then its vector saves are refused, not lost.")
+        sys.exit(2 if summary["no_file"] else 0)
+    
     # Handle fix-fts command
     if args.command == "fix-fts":
         print("\n" + "="*60)
@@ -861,13 +932,24 @@ Data Sources:
         
         # Find documents with non-existent files
         print("\n🔍 Checking for orphaned database entries...")
-        cursor.execute("SELECT id, path, filename FROM documents")
         orphaned = []
-        for row in cursor.fetchall():
-            file_path = BASE_PATH / row['path']
-            if not file_path.exists():
-                orphaned.append((row['id'], row['path'], row['filename']))
-        
+        orphan_check_skipped = False
+        if r2_configured():
+            print("  Skipping: " + orphan_delete_refusal(1, 1))
+            orphan_check_skipped = True
+        else:
+            cursor.execute("SELECT id, path, filename FROM documents")
+            all_rows = cursor.fetchall()
+            for row in all_rows:
+                file_path = BASE_PATH / row['path']
+                if not file_path.exists():
+                    orphaned.append((row['id'], row['path'], row['filename']))
+            refusal = orphan_delete_refusal(len(orphaned), len(all_rows))
+            if refusal:
+                print(f"  ⚠ Not offering to delete {len(orphaned)} entries: {refusal}")
+                orphaned = []
+                orphan_check_skipped = True
+
         if orphaned:
             print(f"  Found {len(orphaned)} orphaned entries:")
             for doc_id, path, filename in orphaned[:10]:
@@ -959,7 +1041,7 @@ Data Sources:
                 print("    Run 'python run.py index --force' to rebuild vector embeddings.")
             else:
                 print("  ⚠ Skipped deletion")
-        else:
+        elif not orphan_check_skipped:
             print("  ✓ No orphaned database entries found")
         
         # Check for orphaned artifacts (artifacts without database entries)
