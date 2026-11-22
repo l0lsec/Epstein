@@ -45,7 +45,12 @@ cd "$ROOT/backend"
 "$PYTHON" -c '
 import sys
 from pathlib import Path
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    import httpx  # noqa: F401  (storage needs it)
+except ImportError as e:
+    sys.exit(f"Saved, but not checked: {e.name} is not installed for this python. "
+             "Re-run with PYTHON=<a python that has requirements.txt installed>.")
 load_dotenv(Path("..") / ".env", override=True)
 import storage
 if not storage.enabled():
