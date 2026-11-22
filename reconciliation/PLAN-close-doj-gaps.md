@@ -62,10 +62,21 @@ the stamp. In the samples, 3 of 99 files were such pages; OCR found no further t
 
 ## Phase 3: ingest on production
 
-1. Copy the batch's JSON and embeddings to the VM.
-2. Run `run.py ingest-batch` there, at a quiet hour.
-3. Make the server reload its stores: the admin reindex (`POST /api/index/trigger`, which finds nothing new and then reloads) or a service restart. Ending maintenance mode does not reload them.
-4. Check `/api/stats`, a few new documents in the viewer, and a search that should hit them.
+Built (2026-11-22): `ops/doj-ship-batch.sh BATCH...`, run from the Mac. For each batch it
+checks `uploaded.jsonl` shows every file in R2, checks the VM (deployed code has
+`ingest-batch`, free disk at least twice the vector store plus 5 GB, at least 6 GB of
+memory available, no other ingest running), copies `<batch>.tar.gz` to the VM and runs
+`run.py ingest-batch` there through `ops/doj-ingest-remote.sh`. The ingest runs under
+`systemd-run` as the service's user with the service's `.env`, so it sees the same R2
+settings as the site. After all batches it restarts the service once, waits for the site,
+compares `/api/stats` before and after, and checks one document per batch is listed.
+`--dry-run` stops after the checks; `--no-restart` leaves the restart for later. Shipping
+a batch twice adds nothing. Each run is logged in `<batch>/shipped.jsonl`.
+
+Each restart gives about 15 seconds of 502s and a slow first search while the model
+loads, so ship several batches per run rather than one at a time.
+
+Prod at the first dry run: 53 GB disk free, 9.6 GB memory available, vector store 2.1 GB.
 
 ## Phase 4: verify and close out
 
