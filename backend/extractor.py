@@ -105,6 +105,28 @@ def _should_skip():
         return _skip_current_file
 
 
+# Production stamps DOJ prints on every page (EFTA00000229, EFTA_R1_00515039,
+# DOJ-OGR-00032188). A scanned page whose text layer holds only a stamp has no
+# readable text, so it gets OCR like a page with no text layer at all.
+_STAMP_RE = re.compile(r"\b(?:EFTA(?:_R\d+)?_?\d{6,}|DOJ-OGR-\d{6,})\b")
+
+
+def page_needs_ocr(text: str) -> bool:
+    """True when a page's text layer is empty or nothing but production stamps."""
+    return len(_STAMP_RE.sub("", text or "").strip()) < 3
+
+
+def merge_ocr_text(layer_text: str, ocr_text: str) -> str:
+    """OCR result for a page, keeping any stamp from the text layer that OCR missed,
+    so the page stays findable by its EFTA number."""
+    ocr_text = (ocr_text or "").strip()
+    layer_text = (layer_text or "").strip()
+    if not ocr_text:
+        return layer_text
+    missing = [s for s in _STAMP_RE.findall(layer_text) if s not in ocr_text]
+    return "\n".join([ocr_text] + missing)
+
+
 def _extract_pdf_subprocess(args: tuple) -> Optional[Dict[str, Any]]:
     """
     Standalone function for PDF extraction that runs in a subprocess.
@@ -126,11 +148,14 @@ def _extract_pdf_subprocess(args: tuple) -> Optional[Dict[str, Any]]:
         used_ocr = False
         
         with pdfplumber.open(str(filepath)) as pdf:
+            # Every page counts, including blank or unreadable ones: EFTA numbers are
+            # page stamps, so the next file starts page_count numbers after this one.
+            total_pages = len(pdf.pages)
             for page_num, page in enumerate(pdf.pages):
                 text = page.extract_text() or ""
                 
-                # If no text but page has images, try OCR
-                if not text.strip() and use_ocr:
+                # If no real text (empty or only a stamp) but the page has images, try OCR
+                if page_needs_ocr(text) and use_ocr:
                     try:
                         import pytesseract
                         pytesseract.get_tesseract_version()
@@ -140,10 +165,10 @@ def _extract_pdf_subprocess(args: tuple) -> Optional[Dict[str, Any]]:
                                 import io
                                 page_image = page.to_image(resolution=150)
                                 pil_image = page_image.original
-                                text = pytesseract.image_to_string(pil_image, lang='eng')
-                                text = text.strip()
-                                if text:
+                                ocr_text = pytesseract.image_to_string(pil_image, lang='eng')
+                                if ocr_text.strip():
                                     used_ocr = True
+                                text = merge_ocr_text(text, ocr_text)
                             except Exception:
                                 pass
                     except Exception:
@@ -178,7 +203,7 @@ def _extract_pdf_subprocess(args: tuple) -> Optional[Dict[str, Any]]:
             "category": category,
             "subcategory": subcategory,
             "file_type": "pdf",
-            "page_count": len(pages),
+            "page_count": total_pages,
             "pages": pages,
             "full_text": "\n\n".join(full_text),
             "char_count": sum(len(p["text"]) for p in pages),
@@ -768,12 +793,13 @@ class PDFExtractor:
                 for page_num, page in enumerate(pdf.pages):
                     text = page.extract_text() or ""
                     
-                    # If no text but page has images, try OCR
-                    if not text.strip() and use_ocr and self._check_tesseract():
+                    # If no real text (empty or only a stamp) but the page has images, try OCR
+                    if page_needs_ocr(text) and use_ocr and self._check_tesseract():
                         if page.images:  # Page has images (likely scanned)
-                            text = self._ocr_pdf_page(page)
-                            if text:
+                            ocr_text = self._ocr_pdf_page(page)
+                            if ocr_text:
                                 used_ocr = True
+                            text = merge_ocr_text(text, ocr_text)
                     
                     if text.strip():
                         pages.append({
@@ -796,7 +822,7 @@ class PDFExtractor:
                 "category": categorization["category"],
                 "subcategory": categorization["subcategory"],
                 "file_type": "pdf",
-                "page_count": len(pages),
+                "page_count": total_pages,
                 "pages": pages,
                 "full_text": "\n\n".join(full_text),
                 "char_count": sum(len(p["text"]) for p in pages),
@@ -2074,14 +2100,14 @@ class AudioVideoExtractor:
                     try:
                         async_res = pool.apply_async(_transcribe_in_worker, (str(media),))
                         # A crashed worker can't return a result, so get() will hit this
-                        # timeout too — either way we kill the worker and move on.
+                        # timeout too; either way we kill the worker and move on.
                         result = async_res.get(timeout=file_timeout)
                         self._process_result(result, results)
                     except KeyboardInterrupt:
                         print(f"\n  ⚠ Interrupted - saving progress...")
                         break
                     except multiprocessing.TimeoutError:
-                        print(f"\n  ⏱ Timeout ({file_timeout}s): {media.name} — killing worker")
+                        print(f"\n  ⏱ Timeout ({file_timeout}s): {media.name}, killing worker")
                         self._save_failed_file(media, f"Timeout after {file_timeout}s")
                         results["failed"] += 1
                         pool.terminate(); pool.join()

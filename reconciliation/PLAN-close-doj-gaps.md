@@ -43,6 +43,23 @@ The Mac has 33 GB free (97% full), so work goes in batches of about 5,000 files 
 4. Upload the files to R2 under the same paths and check sizes. This needs an R2 API token on the Mac that can write to `epsteinfta-docs`; you create it and put it in the local `.env`.
 5. Delete the local copies once R2 has them; keep the small extracted JSON.
 
+Built: `ops/doj-prepare-batch.py {all,extract,embed,upload,clean,pack,status} <batch>`. On the
+97-file calibration batch: 97 extracted, 0 failed, 0 empty, 94 embedded (on the Mac GPU), 35 s
+in all; a dry-run `ingest_batch` into a scratch database inserted 97 rows with the right data
+sets and paths, full-text search found them, and a rerun changed nothing. Upload, clean and
+pack are tested against a fake R2 only.
+
+Extractor fix made along the way: `page_count` now counts every page of a PDF. It used to count
+only pages that yielded text, which understates files with blank or unreadable pages.
+
+Decided 2026-11-21: PDFs with no extractable text are kept (empty text, real page count, no
+vector; the viewer shows "No text content available."). `--skip-empty` restores the old behaviour.
+
+Second extractor fix: a scanned page whose text layer holds only a production stamp
+(EFTA00000229, EFTA_R1_..., DOJ-OGR-...) now gets OCR like a page with no text layer, and keeps
+the stamp. In the samples, 3 of 99 files were such pages; OCR found no further text on them
+(likely photos), but scans of typed pages will now become searchable.
+
 ## Phase 3: ingest on production
 
 1. Copy the batch's JSON and embeddings to the VM.
@@ -56,14 +73,36 @@ The Mac has 33 GB free (97% full), so work goes in batches of about 5,000 files 
 - Load withdrawn numbers into `missing_documents`.
 - Add the gap check as a repeatable script in `ops/`, so new DOJ re-issues can be caught later.
 
+## Calibration (2026-11-21)
+
+Two-file test (DS1, DS8) and a seeded random sample of 20 gaps each in DS9, DS10 and DS11,
+at one request per second with the age-check cookie:
+
+| | DS9 | DS10 | DS11 |
+|---|---|---|---|
+| Gaps closed / sampled | 20 / 20 | 20 / 20 | 20 / 20 |
+| Files fetched | 33 | 35 | 29 |
+| Pages fetched = gap pages | 383 | 42 | 47 |
+| Withdrawn numbers (misses) | 0 | 0 | 0 |
+| Median file size | 54 KB | 57 KB | 50 KB |
+| Data per page | about 46 KB | about 48 KB | about 62 KB |
+| Low-text scans (need OCR) | 2 | 1 | 0 |
+
+97 requests, 97 files, 96 seconds, no 403s. Every gap so far is a real missing file, and the
+page-number chain closed each one exactly. Downloads land in `~/doj-batches/<batch>/`.
+
+Projection from files per gap: about 64k (DS9) + 82k (DS10) + 41k (DS11), so roughly 185,000
+files, about 30 GB, about 51 hours at one request per second. DS10's projection sits at its
+upper bound (about 80k), which means DS10 has almost no withdrawn slots.
+
 ## Rough numbers
 
 | Item | Estimate |
 |---|---|
-| Files to fetch | 114k to 228k, plus misses probed |
-| Download time at about 1 file/s | 1.5 to 3 days of wall time, run in sessions |
+| Files to fetch | about 185k measured (bounds 114k to 228k) |
+| Download time at 1 request/s | about 51 hours, run in sessions |
 | Extraction and embeddings on the M1 Max | under a day in total |
-| Extra R2 storage | roughly 30 to 60 GB, under $1 a month |
+| Extra R2 storage | about 30 GB measured, under $1 a month |
 | VM | database grows 10 to 20%, vector store RAM about +0.2 to 0.4 GB (the app uses about 5 of 16 GB) |
 
 ## Decisions needed from you
