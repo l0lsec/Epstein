@@ -90,6 +90,51 @@ class UploadAndClean(unittest.TestCase):
         self.assertEqual(names, ["b001/embedding_ids.json", "b001/extracted_text", "b001/extracted_text/x.json"])
 
 
+class ReplaceTruncatedCopies(unittest.TestCase):
+    """A PDF that reached R2 cut short is replaced by the complete download; any
+    other difference stays a conflict."""
+
+    FULL = b"%PDF-1.5\n" + b"x" * 5000 + b"\n%%EOF\n"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.batch = Path(self.tmp.name) / "b002"
+        folder = self.batch / "DOJ Disclosures" / "Data Set 9"
+        folder.mkdir(parents=True)
+        (folder / "EFTA00000010.pdf").write_bytes(self.FULL)   # R2 copy truncated
+        (folder / "EFTA00000011.pdf").write_bytes(self.FULL)   # R2 copy complete but different
+        (folder / "EFTA00000012.pdf").write_bytes(b"%PDF-1.5\n" + b"y" * 5000)  # ours is cut short
+        self.key = lambda n: f"DOJ Disclosures/Data Set 9/{n}"
+        self.remote_bodies = {
+            self.key("EFTA00000010.pdf"): self.FULL[:1200],
+            self.key("EFTA00000011.pdf"): b"%PDF-1.4\nother\n%%EOF\n",
+            self.key("EFTA00000012.pdf"): b"%PDF-1.5\nz\n",
+        }
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_a_truncated_remote_pdf_is_replaced(self):
+        remote = {k: len(v) for k, v in self.remote_bodies.items()}
+        tail = lambda storage, key, n=pb.PDF_TAIL: self.remote_bodies[key][-n:]
+        with mock.patch.dict(sys.modules, {"storage": fake_storage(remote)}), \
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), \
+                mock.patch.object(pb, "_remote_tail", tail):
+            counts = pb.step_upload(self.batch, workers=1)
+        self.assertEqual((counts["replaced"], counts["conflict"]), (1, 2))
+        self.assertEqual(remote[self.key("EFTA00000010.pdf")], len(self.FULL))
+        self.assertEqual(remote[self.key("EFTA00000011.pdf")], len(self.remote_bodies[self.key("EFTA00000011.pdf")]))
+        self.assertEqual(pb.step_clean(self.batch)["removed"], 1)
+
+    def test_unreadable_remote_is_left_alone(self):
+        remote = {k: len(v) for k, v in self.remote_bodies.items()}
+        with mock.patch.dict(sys.modules, {"storage": fake_storage(remote)}), \
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), \
+                mock.patch.object(pb, "_remote_tail", lambda *a, **k: None):
+            counts = pb.step_upload(self.batch, workers=1)
+        self.assertEqual((counts["replaced"], counts["conflict"]), (0, 3))
+
+
 def _have(*mods):
     try:
         for m in mods:

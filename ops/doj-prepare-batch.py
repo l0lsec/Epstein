@@ -38,6 +38,7 @@ import threading
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
@@ -50,6 +51,10 @@ MEDIA_TYPES = {".pdf": "application/pdf", ".mp4": "video/mp4", ".mov": "video/qu
 
 
 # ---------------------------------------------------------------------- helpers
+
+# Upload outcomes that leave the right file in R2.
+DONE_STATUSES = ("uploaded", "present", "replaced")
+
 
 def data_files(batch: Path):
     root = batch / "DOJ Disclosures"
@@ -206,6 +211,40 @@ def _load_r2_env():
         raise SystemExit("upload needs " + ", ".join(missing) + " (environment or .env)")
 
 
+PDF_TAIL = 4096
+
+
+def _remote_tail(storage, key: str, n: int = PDF_TAIL) -> Optional[bytes]:
+    """The last n bytes of an R2 object, or None if they could not be read."""
+    try:
+        resp = storage._http().get(storage._object_url("GET", key), headers={"Range": f"bytes=-{n}"})
+    except Exception:
+        return None
+    return resp.content if resp.status_code in (200, 206) else None
+
+
+def _pdf_complete(head: bytes, tail: bytes) -> bool:
+    return head.startswith(b"%PDF") and b"%%EOF" in tail
+
+
+def _replaceable(storage, path: Path, rel: str, remote: int) -> bool:
+    """True when R2 holds a truncated copy of this PDF and ours is complete.
+
+    Some files reached R2 cut short (copied from the old VM's disk, where an earlier
+    download had stopped part-way). The site never listed them, and they serve nobody,
+    so the full file from DOJ may take their place. Any other difference is left alone."""
+    if path.suffix.lower() != ".pdf" or remote >= path.stat().st_size:
+        return False
+    with open(path, "rb") as f:
+        head = f.read(8)
+        f.seek(max(0, path.stat().st_size - PDF_TAIL))
+        tail = f.read()
+    if not _pdf_complete(head, tail):
+        return False
+    remote_tail = _remote_tail(storage, rel)
+    return remote_tail is not None and b"%%EOF" not in remote_tail
+
+
 def step_upload(batch: Path, workers: int) -> dict:
     _load_r2_env()
     sys.path.insert(0, str(BACKEND))
@@ -213,20 +252,26 @@ def step_upload(batch: Path, workers: int) -> dict:
 
     storage.configure(batch)
     log_path = batch / "uploaded.jsonl"
-    done = {r["path"] for r in read_jsonl(log_path) if r.get("status") in ("uploaded", "present")}
+    done = {r["path"] for r in read_jsonl(log_path) if r.get("status") in DONE_STATUSES}
     log = JsonlLog(log_path)
-    counts = {"uploaded": 0, "present": 0, "conflict": 0, "failed": 0, "skipped_already": 0}
+    counts = {"uploaded": 0, "present": 0, "replaced": 0, "conflict": 0, "failed": 0,
+              "skipped_already": 0}
     lock = threading.Lock()
 
     def one(p: Path):
         rel = p.relative_to(batch).as_posix()
         size = p.stat().st_size
         remote = storage.remote_size(rel)
+        media_type = MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream")
         if remote == size:
             status = "present"
         elif remote is not None:
-            status = "conflict"  # R2 has a different object at this path: leave it
-        elif storage.upload(p, MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream")):
+            if _replaceable(storage, p, rel, remote) and storage.upload(p, media_type):
+                storage.forget(rel)
+                status = "replaced" if storage.remote_size(rel) == size else "failed"
+            else:
+                status = "conflict"  # R2 has a different object at this path: leave it
+        elif storage.upload(p, media_type):
             storage.forget(rel)
             status = "uploaded" if storage.remote_size(rel) == size else "failed"
         else:
@@ -246,7 +291,7 @@ def step_upload(batch: Path, workers: int) -> dict:
 
 def step_clean(batch: Path) -> dict:
     ok = {r["path"]: r["bytes"] for r in read_jsonl(batch / "uploaded.jsonl")
-          if r.get("status") in ("uploaded", "present")}
+          if r.get("status") in DONE_STATUSES}
     removed = freed = 0
     for p in data_files(batch):
         rel = p.relative_to(batch).as_posix()

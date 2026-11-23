@@ -78,6 +78,20 @@ loads, so ship several batches per run rather than one at a time.
 
 Prod at the first dry run: 53 GB disk free, 9.6 GB memory available, vector store 2.1 GB.
 
+## Running it
+
+`caffeinate -is ops/doj-backfill.sh` loops until no gaps are left: download about 3 GB into
+`~/doj-batches/full/bNNN`, prepare and upload it, delete the local copies, ship it. One
+ledger (`~/doj-batches/full/ledger.jsonl`, seeded with the calibration runs) carries the
+whole run, so a restart resumes, and a batch interrupted part-way is finished first.
+`touch ~/doj-batches/full/STOP` ends it after the current batch. The log is
+`~/doj-batches/full/backfill.log`. Started 2026-11-23.
+
+Found on the first test batch: some PDFs reached R2 truncated (copied from the old VM's
+disk, where an earlier download had stopped part-way; the site never listed them). The
+upload now replaces a remote PDF only when it lacks its `%%EOF` end marker and our copy is
+a complete, larger PDF (status `replaced`); every other difference stays a conflict.
+
 ## Phase 4: verify and close out
 
 - Re-run the site export and the numbering check: every break should be closed or on the withdrawn/unresolved lists.

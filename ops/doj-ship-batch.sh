@@ -81,8 +81,8 @@ for line in log.read_text().splitlines():
     if line.strip():
         r = json.loads(line)
         last[r["path"]] = r["status"]
-bad = Counter(s for s in last.values() if s not in ("uploaded", "present"))
-ok = sum(1 for s in last.values() if s in ("uploaded", "present"))
+bad = Counter(s for s in last.values() if s not in ("uploaded", "present", "replaced"))
+ok = sum(1 for s in last.values() if s in ("uploaded", "present", "replaced"))
 print(f"{batch.name}: {ok} files in R2" + (f", NOT in R2: {dict(bad)}" if bad else ""))
 if bad:
     print("  documents for those files will be skipped by the ingest (it checks R2 itself)")
