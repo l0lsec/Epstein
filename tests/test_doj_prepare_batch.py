@@ -38,6 +38,10 @@ def fake_storage(remote: dict, fail=()):
     return m
 
 
+def fake_put(storage, path, rel, media_type, attempts=3):
+    return storage.upload(path, media_type)
+
+
 class UploadAndClean(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -54,7 +58,7 @@ class UploadAndClean(unittest.TestCase):
 
     def _upload(self, remote, fail=()):
         with mock.patch.dict(sys.modules, {"storage": fake_storage(remote, fail)}), \
-                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None):
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), mock.patch.object(pb, "_put", fake_put):
             return pb.step_upload(self.batch, workers=2)
 
     def test_upload_skips_present_and_never_overwrites(self):
@@ -118,7 +122,7 @@ class ReplaceTruncatedCopies(unittest.TestCase):
         remote = {k: len(v) for k, v in self.remote_bodies.items()}
         tail = lambda storage, key, n=pb.PDF_TAIL: self.remote_bodies[key][-n:]
         with mock.patch.dict(sys.modules, {"storage": fake_storage(remote)}), \
-                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), \
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), mock.patch.object(pb, "_put", fake_put), \
                 mock.patch.object(pb, "_remote_tail", tail):
             counts = pb.step_upload(self.batch, workers=1)
         self.assertEqual((counts["replaced"], counts["conflict"]), (1, 2))
@@ -126,10 +130,19 @@ class ReplaceTruncatedCopies(unittest.TestCase):
         self.assertEqual(remote[self.key("EFTA00000011.pdf")], len(self.remote_bodies[self.key("EFTA00000011.pdf")]))
         self.assertEqual(pb.step_clean(self.batch)["removed"], 1)
 
+    def test_a_failed_replacement_is_retried_not_kept_as_conflict(self):
+        remote = {k: len(v) for k, v in self.remote_bodies.items()}
+        tail = lambda storage, key, n=pb.PDF_TAIL: self.remote_bodies[key][-n:]
+        with mock.patch.dict(sys.modules, {"storage": fake_storage(remote, fail={self.key("EFTA00000010.pdf")})}), \
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), \
+                mock.patch.object(pb, "_put", fake_put), mock.patch.object(pb, "_remote_tail", tail):
+            counts = pb.step_upload(self.batch, workers=1)
+        self.assertEqual((counts["failed"], counts["replaced"], counts["conflict"]), (1, 0, 2))
+
     def test_unreadable_remote_is_left_alone(self):
         remote = {k: len(v) for k, v in self.remote_bodies.items()}
         with mock.patch.dict(sys.modules, {"storage": fake_storage(remote)}), \
-                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), \
+                mock.patch.dict(os.environ, R2_ENV), mock.patch.object(pb, "_load_r2_env", lambda: None), mock.patch.object(pb, "_put", fake_put), \
                 mock.patch.object(pb, "_remote_tail", lambda *a, **k: None):
             counts = pb.step_upload(self.batch, workers=1)
         self.assertEqual((counts["replaced"], counts["conflict"]), (0, 3))

@@ -35,6 +35,7 @@ import os
 import sys
 import tarfile
 import threading
+import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
@@ -245,6 +246,26 @@ def _replaceable(storage, path: Path, rel: str, remote: int) -> bool:
     return remote_tail is not None and b"%%EOF" not in remote_tail
 
 
+def _put(storage, path: Path, rel: str, media_type: str, attempts: int = 3) -> bool:
+    """Upload one file to R2, streamed in chunks so large PDFs don't hit the client's
+    per-send timeout (storage.upload sends the whole file in one write). Retries."""
+    import httpx
+
+    size = path.stat().st_size
+    timeout = httpx.Timeout(30.0, write=120.0, read=300.0)
+    for attempt in range(attempts):
+        try:
+            with open(path, "rb") as fh:
+                resp = httpx.put(storage._object_url("PUT", rel), content=fh, timeout=timeout,
+                                 headers={"content-type": media_type, "content-length": str(size)})
+            if resp.status_code == 200:
+                return True
+        except Exception:
+            pass
+        time.sleep(5 * (attempt + 1))
+    return False
+
+
 def step_upload(batch: Path, workers: int) -> dict:
     _load_r2_env()
     sys.path.insert(0, str(BACKEND))
@@ -265,17 +286,14 @@ def step_upload(batch: Path, workers: int) -> dict:
         media_type = MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream")
         if remote == size:
             status = "present"
-        elif remote is not None:
-            if _replaceable(storage, p, rel, remote) and storage.upload(p, media_type):
-                storage.forget(rel)
-                status = "replaced" if storage.remote_size(rel) == size else "failed"
-            else:
-                status = "conflict"  # R2 has a different object at this path: leave it
-        elif storage.upload(p, media_type):
+        elif remote is not None and not _replaceable(storage, p, rel, remote):
+            status = "conflict"  # R2 has a different object at this path: leave it
+        elif _put(storage, p, rel, media_type):
             storage.forget(rel)
-            status = "uploaded" if storage.remote_size(rel) == size else "failed"
+            ok = storage.remote_size(rel) == size
+            status = ("replaced" if remote is not None else "uploaded") if ok else "failed"
         else:
-            status = "failed"
+            status = "failed"  # a later run retries it
         log.write({"path": rel, "bytes": size, "status": status, "remote_bytes": remote})
         with lock:
             counts[status] += 1
