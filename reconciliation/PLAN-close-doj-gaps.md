@@ -80,8 +80,9 @@ Prod at the first dry run: 53 GB disk free, 9.6 GB memory available, vector stor
 
 ## Running it
 
-`caffeinate -is ops/doj-backfill.sh` loops until no gaps are left: download about 3 GB into
-`~/doj-batches/full/bNNN`, prepare and upload it, delete the local copies, ship it. One
+`caffeinate -is ops/doj-backfill.sh` loops until no gaps are left: download about 2.5 GB into
+`~/doj-batches/full/bNNN` at about 1.5 requests per second, while the previous batch is
+prepared, uploaded, deleted locally and shipped in the background (one at a time). One
 ledger (`~/doj-batches/full/ledger.jsonl`, seeded with the calibration runs) carries the
 whole run, so a restart resumes, and a batch interrupted part-way is finished first.
 `touch ~/doj-batches/full/STOP` ends it after the current batch. The log is
