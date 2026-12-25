@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Turn a batch downloaded by ops/doj-fill-gaps.py into something production can ingest.
+Also takes PDFs placed by hand in <batch>/FBI Vault/.
 
 Runs on the Mac, in steps that can each be re-run safely:
 
@@ -58,10 +59,17 @@ DONE_STATUSES = ("uploaded", "present", "replaced")
 
 
 def data_files(batch: Path):
+    """Every document file in the batch: DOJ files under "DOJ Disclosures/", then PDFs
+    placed directly in "FBI Vault/" (downloaded by hand: the Vault refuses scripts)."""
+    files = []
     root = batch / "DOJ Disclosures"
-    if not root.is_dir():
-        return []
-    return sorted(p for p in root.rglob("EFTA*") if p.is_file() and not p.name.endswith(".part"))
+    if root.is_dir():
+        files += sorted(p for p in root.rglob("EFTA*") if p.is_file() and not p.name.endswith(".part"))
+    vault = batch / "FBI Vault"
+    if vault.is_dir():
+        files += sorted(p for p in vault.iterdir()
+                        if p.is_file() and p.suffix.lower() == ".pdf" and not p.name.startswith("."))
+    return files
 
 
 def read_jsonl(path: Path):

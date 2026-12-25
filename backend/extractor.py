@@ -106,9 +106,13 @@ def _should_skip():
 
 
 # Production stamps DOJ prints on every page (EFTA00000229, EFTA_R1_00515039,
-# DOJ-OGR-00032188). A scanned page whose text layer holds only a stamp has no
-# readable text, so it gets OCR like a page with no text layer at all.
-_STAMP_RE = re.compile(r"\b(?:EFTA(?:_R\d+)?_?\d{6,}|DOJ-OGR-\d{6,})\b")
+# DOJ-OGR-00032188) and the FBI prints on its FOIA releases, which carry the lawsuit's
+# docket number: FBI(25-cv-2791)-14. A scanned page whose text layer holds only a stamp
+# has no readable text, so it gets OCR like a page with no text layer at all.
+_STAMP_RE = re.compile(
+    r"\b(?:EFTA(?:_R\d+)?_?\d{6,}|DOJ-OGR-\d{6,}"
+    r"|FBI ?\(\d{2}-[Cc][Vv]-\d{3,6}\) ?- ?\d+)\b"
+)
 
 
 def page_needs_ocr(text: str) -> bool:
@@ -236,6 +240,19 @@ def _extract_pdf_subprocess(args: tuple) -> Optional[Dict[str, Any]]:
         }
 
 
+def fbi_vault_subcategory(filename: str) -> str:
+    """Subcategory for a file under "FBI Vault/". Used by every extractor here."""
+    # The 2025-26 release series about how the FBI reviewed its Epstein files. Checked
+    # first so its part numbers never mix with the main "Jeffrey Epstein" series.
+    if "review of the investigative holdings" in filename.lower():
+        return "Investigative Holdings Review"
+    # Part number from a filename like "Jeffrey Epstein Part 01 of 08.pdf"
+    match = re.search(r'Part (\d+) of (\d+)', filename)
+    if match:
+        return f"Part {int(match.group(1)):02d} of {int(match.group(2)):02d}"
+    return "FBI Records"
+
+
 def _categorize_file_simple(filepath: Path, base_path: Path) -> tuple:
     """
     Simplified file categorization for subprocess use.
@@ -302,11 +319,7 @@ def _categorize_file_simple(filepath: Path, base_path: Path) -> tuple:
             subcategory = "Other Documents"
     elif "FBI Vault" in parts:
         category = "FBI Vault"
-        match = re.search(r'Part (\d+) of (\d+)', filename)
-        if match:
-            subcategory = f"Part {int(match.group(1)):02d} of {int(match.group(2)):02d}"
-        else:
-            subcategory = "FBI Records"
+        subcategory = fbi_vault_subcategory(filename)
     elif "House Disclosures" in parts:
         category = "House Disclosures"
         try:
@@ -668,15 +681,7 @@ class PDFExtractor:
         elif "FBI Vault" in parts:
             category = "FBI Vault"
             filename = self._clean_filename(filepath.name)
-            # Extract part number from filename like "Jeffrey Epstein Part 01 of 08.pdf"
-            import re
-            match = re.search(r'Part (\d+) of (\d+)', filename)
-            if match:
-                part_num = int(match.group(1))
-                total_parts = int(match.group(2))
-                subcategory = f"Part {part_num:02d} of {total_parts:02d}"
-            else:
-                subcategory = "FBI Records"
+            subcategory = fbi_vault_subcategory(filename)
         elif "House Disclosures" in parts:
             category = "House Disclosures"
             # Subcategorize by folder structure (e.g., Prod 01_20250822/VOL00001/IMAGES)
@@ -1130,15 +1135,7 @@ class ImageExtractor:
             subcategory = "Scanned Documents"
         elif "FBI Vault" in parts:
             category = "FBI Vault"
-            # Extract part number from filename
-            import re
-            match = re.search(r'Part (\d+) of (\d+)', filename)
-            if match:
-                part_num = int(match.group(1))
-                total_parts = int(match.group(2))
-                subcategory = f"Part {part_num:02d} of {total_parts:02d}"
-            else:
-                subcategory = "FBI Records"
+            subcategory = fbi_vault_subcategory(filename)
         elif "House Disclosures" in parts:
             category = "House Disclosures"
             # Get production folder as subcategory
@@ -1624,15 +1621,7 @@ class AudioVideoExtractor:
                 subcategory = media_type
         elif "FBI Vault" in parts:
             category = "FBI Vault"
-            # Extract part number from filename
-            import re
-            match = re.search(r'Part (\d+) of (\d+)', filename)
-            if match:
-                part_num = int(match.group(1))
-                total_parts = int(match.group(2))
-                subcategory = f"Part {part_num:02d} of {total_parts:02d}"
-            else:
-                subcategory = "FBI Records"
+            subcategory = fbi_vault_subcategory(filename)
         elif "House Disclosures" in parts:
             category = "House Disclosures"
             # Subcategorize by production folder

@@ -171,7 +171,7 @@ for folder in "${FOLDERS[@]}"; do
     [ -d "${folder}/extracted_text" ] || continue
     fname="$(python3 -c 'import json,sys,glob; f=sorted(glob.glob(sys.argv[1]+"/extracted_text/*.json")); print(json.load(open(f[0]))["filename"] if f else "")' "$folder")"
     [ -n "$fname" ] || continue
-    n="$(curl -fsS "${SITE}/api/documents/export?filename=${fname}&nc=$RANDOM" |
+    n="$(curl -fsS -G "${SITE}/api/documents/export" --data-urlencode "filename=${fname}" -d "nc=$RANDOM" |
         python3 -c 'import json,sys; print(json.load(sys.stdin)["total"])' 2>/dev/null || echo "?")"
     echo "$(basename "$folder"): ${fname} listed on the site: $([ "$n" != "?" ] && [ "$n" -ge 1 ] && echo yes || echo "NO (${n})")"
 done
