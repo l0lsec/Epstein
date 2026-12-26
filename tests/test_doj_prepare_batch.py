@@ -38,8 +38,9 @@ def fake_storage(remote: dict, fail=()):
     return m
 
 
-def fake_put(storage, path, rel, media_type, attempts=3):
-    return storage.upload(path, media_type)
+def fake_put(storage, path, rel, media_type, attempts=5):
+    ok = storage.upload(path, media_type)
+    return ok, "" if ok else "HTTP 500: test failure"
 
 
 class UploadAndClean(unittest.TestCase):
@@ -138,6 +139,8 @@ class ReplaceTruncatedCopies(unittest.TestCase):
                 mock.patch.object(pb, "_put", fake_put), mock.patch.object(pb, "_remote_tail", tail):
             counts = pb.step_upload(self.batch, workers=1)
         self.assertEqual((counts["failed"], counts["replaced"], counts["conflict"]), (1, 0, 2))
+        failed = [r for r in pb.read_jsonl(self.batch / "uploaded.jsonl") if r["status"] == "failed"]
+        self.assertEqual([r["error"] for r in failed], ["HTTP 500: test failure"])
 
     def test_unreadable_remote_is_left_alone(self):
         remote = {k: len(v) for k, v in self.remote_bodies.items()}

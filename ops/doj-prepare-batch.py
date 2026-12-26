@@ -57,6 +57,16 @@ MEDIA_TYPES = {".pdf": "application/pdf", ".mp4": "video/mp4", ".mov": "video/qu
 DONE_STATUSES = ("uploaded", "present", "replaced")
 
 
+def _real(p: Path) -> bool:
+    """Not an AppleDouble sidecar: exFAT and other non-Mac disks get a `._NAME` file
+    beside each file that has extended attributes."""
+    return not p.name.startswith("._")
+
+
+def json_docs(batch: Path):
+    return sorted(p for p in (batch / "extracted_text").glob("*.json") if _real(p))
+
+
 def data_files(batch: Path):
     root = batch / "DOJ Disclosures"
     if not root.is_dir():
@@ -176,7 +186,7 @@ def step_embed(batch: Path, batch_size: int) -> dict:
     import numpy as np
 
     docs = []
-    for jf in sorted((batch / "extracted_text").glob("*.json")):
+    for jf in json_docs(batch):
         with open(jf) as f:
             d = json.load(f)
         text = d.get("full_text") or ""
@@ -246,24 +256,27 @@ def _replaceable(storage, path: Path, rel: str, remote: int) -> bool:
     return remote_tail is not None and b"%%EOF" not in remote_tail
 
 
-def _put(storage, path: Path, rel: str, media_type: str, attempts: int = 3) -> bool:
+def _put(storage, path: Path, rel: str, media_type: str, attempts: int = 5) -> tuple[bool, str]:
     """Upload one file to R2, streamed in chunks so large PDFs don't hit the client's
-    per-send timeout (storage.upload sends the whole file in one write). Retries."""
+    per-send timeout (storage.upload sends the whole file in one write). Retries with a
+    growing pause; returns (ok, the last error)."""
     import httpx
 
     size = path.stat().st_size
     timeout = httpx.Timeout(30.0, write=120.0, read=300.0)
+    error = ""
     for attempt in range(attempts):
         try:
             with open(path, "rb") as fh:
                 resp = httpx.put(storage._object_url("PUT", rel), content=fh, timeout=timeout,
                                  headers={"content-type": media_type, "content-length": str(size)})
             if resp.status_code == 200:
-                return True
-        except Exception:
-            pass
-        time.sleep(5 * (attempt + 1))
-    return False
+                return True, ""
+            error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"[:300]
+        time.sleep(15 * (attempt + 1))
+    return False, error
 
 
 def step_upload(batch: Path, workers: int) -> dict:
@@ -283,18 +296,26 @@ def step_upload(batch: Path, workers: int) -> dict:
         rel = p.relative_to(batch).as_posix()
         size = p.stat().st_size
         remote = storage.remote_size(rel)
+        error = ""
         media_type = MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream")
         if remote == size:
             status = "present"
         elif remote is not None and not _replaceable(storage, p, rel, remote):
             status = "conflict"  # R2 has a different object at this path: leave it
-        elif _put(storage, p, rel, media_type):
-            storage.forget(rel)
-            ok = storage.remote_size(rel) == size
-            status = ("replaced" if remote is not None else "uploaded") if ok else "failed"
         else:
-            status = "failed"  # a later run retries it
-        log.write({"path": rel, "bytes": size, "status": status, "remote_bytes": remote})
+            put_ok, error = _put(storage, p, rel, media_type)
+            if put_ok:
+                storage.forget(rel)
+                ok = storage.remote_size(rel) == size
+                status = ("replaced" if remote is not None else "uploaded") if ok else "failed"
+                if not ok:
+                    error = "size on R2 differs after upload"
+            else:
+                status = "failed"  # a later run retries it
+        row = {"path": rel, "bytes": size, "status": status, "remote_bytes": remote}
+        if status == "failed":
+            row["error"] = error
+        log.write(row)
         with lock:
             counts[status] += 1
 
@@ -323,7 +344,8 @@ def step_clean(batch: Path) -> dict:
 def step_pack(batch: Path) -> dict:
     out = batch.with_name(batch.name + ".tar.gz")
     with tarfile.open(out, "w:gz") as tar:
-        tar.add(batch / "extracted_text", arcname=f"{batch.name}/extracted_text")
+        tar.add(batch / "extracted_text", arcname=f"{batch.name}/extracted_text",
+                filter=lambda ti: ti if not Path(ti.name).name.startswith("._") else None)
         for name in ("embeddings.npy", "embedding_ids.json"):
             if (batch / name).exists():
                 tar.add(batch / name, arcname=f"{batch.name}/{name}")
@@ -340,7 +362,7 @@ def step_status(batch: Path) -> dict:
         "files_on_disk": len(data_files(batch)),
         "extract": dict(st),
         "ocr_used": sum(1 for r in read_jsonl(batch / "extract_state.jsonl") if r.get("ocr")),
-        "json_docs": len(list((batch / "extracted_text").glob("*.json")))
+        "json_docs": len(json_docs(batch))
         if (batch / "extracted_text").exists() else 0,
         "embedded": len(json.loads(ids.read_text())) if ids.exists() else 0,
         "upload": dict(up),
