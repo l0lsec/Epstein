@@ -1186,42 +1186,43 @@ class Database:
                     """)
             return [dict(row) for row in cursor]
     
-    def get_stats(self) -> Dict[str, Any]:
-        """Get database statistics"""
+    def get_stats(self, include_hidden: bool = True) -> Dict[str, Any]:
+        """Get database statistics
+
+        Args:
+            include_hidden: False counts only what visitors can open, by the same rule as
+                Browse, so a number on the home page matches the list it leads to.
+        """
+        where = "" if include_hidden else f"""
+            WHERE d.is_hidden = 0
+              AND d.category NOT IN (SELECT category FROM hidden_categories)
+              AND d.subcategory != 'thumbnails'
+              AND {_PUBLIC_EXCLUDE_ARCHIVED_COND}"""
+        # One pass over the table; every total below is a sum of these groups.
         with self.get_read_connection() as conn:
-            stats = {}
-            
-            cursor = conn.execute("SELECT COUNT(*), COALESCE(SUM(page_count), 0) FROM documents")
-            row = cursor.fetchone()
-            stats["total_documents"] = row[0]
-            stats["total_pages"] = row[1]
-            
-            cursor = conn.execute("""
-                SELECT category, COUNT(*) as count 
-                FROM documents 
-                GROUP BY category 
-                ORDER BY count DESC
-            """)
-            stats["by_category"] = [dict(row) for row in cursor]
-            
-            cursor = conn.execute("""
-                SELECT category, subcategory, COUNT(*) as count 
-                FROM documents 
-                GROUP BY category, subcategory 
-                ORDER BY category, count DESC
-            """)
-            stats["by_subcategory"] = [dict(row) for row in cursor]
-            
-            cursor = conn.execute("""
-                SELECT file_type, COUNT(*) as count 
-                FROM documents 
-                GROUP BY file_type 
-                ORDER BY count DESC
-            """)
-            stats["by_file_type"] = [dict(row) for row in cursor]
-            
-            return stats
-    
+            groups = [dict(row) for row in conn.execute(f"""
+                SELECT d.category, d.subcategory, d.file_type,
+                       COUNT(*) AS count, COALESCE(SUM(d.page_count), 0) AS pages
+                FROM documents d {where}
+                GROUP BY d.category, d.subcategory, d.file_type
+            """)]
+
+        def totals(*keys):
+            counts: Dict[tuple, int] = {}
+            for g in groups:
+                key = tuple(g[k] for k in keys)
+                counts[key] = counts.get(key, 0) + g["count"]
+            ordered = sorted(counts.items(), key=lambda kv: -kv[1])
+            return [dict(zip(keys, key), count=n) for key, n in ordered]
+
+        return {
+            "total_documents": sum(g["count"] for g in groups),
+            "total_pages": sum(g["pages"] for g in groups),
+            "by_category": totals("category"),
+            "by_subcategory": sorted(totals("category", "subcategory"), key=lambda r: r["category"] or ""),
+            "by_file_type": totals("file_type"),
+        }
+
     def get_category_counts(self, keyword: Optional[str] = None, include_hidden: bool = False) -> List[Dict[str, Any]]:
         """Get category counts, optionally filtered by keyword search
 

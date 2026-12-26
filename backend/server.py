@@ -1210,7 +1210,7 @@ async def get_stats(response: Response) -> StatsResponse:
             response.headers["Cache-Control"] = "public, max-age=300, s-maxage=300"
             return cached
 
-        stats = await asyncio.to_thread(db.get_stats)
+        stats = await asyncio.to_thread(db.get_stats, include_hidden=False)
         result = StatsResponse(
             total_documents=stats["total_documents"],
             total_pages=stats["total_pages"],
@@ -1232,7 +1232,7 @@ def _build_and_cache_bootstrap() -> dict:
     
     Callable from startup warmup (in a thread) or from the request handler.
     """
-    stats = db.get_stats()
+    stats = db.get_stats(include_hidden=False)
     stats_response = StatsResponse(
         total_documents=stats["total_documents"],
         total_pages=stats["total_pages"],

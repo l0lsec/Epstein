@@ -113,7 +113,20 @@ const ACTIONS = {
     'retry-doc': (el) => openDocument(el.dataset.docId, -1, { history: 'none' }),   // -1: recompute the index for THIS document
     'close-doc': () => requestCloseDocument(),
     'clear-browse-filters': () => clearBrowseFilters(),
-    'toggle-pinned': (el) => togglePinnedMotion(el)
+    'rail-step': (el) => stepRail(el),
+    'try-search': (el, e) => {
+        if (isModifiedClick(e)) return;
+        e.preventDefault();
+        elements.searchInput.value = el.dataset.query;
+        performSearch();
+    },
+    'suggest-document': (el, e) => {
+        e.preventDefault();
+        const type = document.getElementById('feedback-type');
+        type.value = 'pinned';
+        type.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+        type.focus({ preventScroll: true });
+    }
 };
 
 // =============================================================================
@@ -126,6 +139,12 @@ function isModifiedClick(e) {
 
 function setHidden(el, hidden) {
     if (el) el.classList.toggle('hidden', !!hidden);
+}
+
+/** Home content (archive index, suggestions, featured documents) gives way to the results and comes back after them. */
+function setHomeVisible(visible) {
+    setHidden(document.getElementById('home-extras'), !visible);
+    document.getElementById('search-view').classList.toggle('has-results', !visible);
 }
 
 function scrollBehavior() {
@@ -492,7 +511,7 @@ function setupGlobalDelegation() {
     document.addEventListener('error', (e) => {
         const img = e.target;
         if (!(img instanceof HTMLImageElement)) return;
-        const wrap = img.closest('.result-thumbnail, .document-thumbnail, .pinned-card-thumbnail');
+        const wrap = img.closest('.result-thumbnail, .document-thumbnail, .rail-sheet');
         if (!wrap) return;
         img.classList.add('hidden');
         const fb = wrap.querySelector('.thumbnail-fallback');
@@ -691,7 +710,7 @@ async function restoreSearchFromUrl(u, token) {
     if (!validateDateRange()) {          // e.g. ?from=2020-01-01&to=2019-01-01: explain, let the visitor fix it
         state.lastSearchParams = null;
         setHidden(elements.searchResults, true);
-        setHidden(document.getElementById('home-extras'), false);
+        setHomeVisible(true);
         return;
     }
     await runSearch({ history: 'none', scroll: false });
@@ -793,7 +812,7 @@ function setSearchLoading(on) {
         return;
     }
     setHidden(elements.searchResults, false);
-    setHidden(document.getElementById('home-extras'), true);
+    setHomeVisible(false);
     setHidden(elements.clearSearchBtn, false);
     setHidden(elements.searchPagination, true);
     elements.resultsCount.textContent = 'Searching…';
@@ -1049,7 +1068,7 @@ function showSearchHome() {
     validateDateRange();
     setHidden(elements.searchSubcategoryGroup, true);
     setHidden(elements.searchResults, true);
-    setHidden(document.getElementById('home-extras'), false);
+    setHomeVisible(true);
     setHidden(elements.clearSearchBtn, true);
     setHidden(elements.queryFeedback, true);
     setHidden(elements.searchPagination, true);
@@ -1254,17 +1273,51 @@ function loadExcludedCategories() {
     }
 }
 
-/** WCAG 2.2.2: auto-moving content must be pausable. Works for every marquee bar (featured + altered). */
-function togglePinnedMotion(btn) {
-    const bar = btn.closest('.pinned-documents-bar');
-    const scroll = bar && bar.querySelector('.pinned-scroll');
-    if (!scroll) return;
-    const paused = scroll.classList.toggle('is-paused');
-    btn.setAttribute('aria-pressed', paused ? 'true' : 'false');
-    const label = btn.querySelector('.pinned-pause-label');
-    const icon = btn.querySelector('.pinned-pause-icon');
-    if (label) label.textContent = paused ? 'Play' : 'Pause';
-    if (icon) icon.textContent = paused ? '▶' : '⏸';
+/** One row of documents (featured, altered): cards that scroll sideways, with arrows for a mouse. */
+function buildRail({ id, title, note, label, cards }) {
+    const rail = document.createElement('section');
+    rail.id = id;
+    rail.className = 'doc-rail';
+    rail.setAttribute('aria-label', label);
+    const arrow = (dir, name, path) => `
+        <button type="button" class="rail-step" data-action="rail-step" data-dir="${dir}" aria-label="${name}">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="${path}"/></svg>
+        </button>`;
+    rail.innerHTML = `
+        <div class="rail-header">
+            <h2 class="rail-title">${title}</h2>
+            <span class="rail-note">${note}</span>
+            <span class="rail-steps">${arrow(-1, 'Previous documents', 'M15 18l-6-6 6-6')}${arrow(1, 'More documents', 'M9 18l6-6-6-6')}</span>
+        </div>
+        <div class="rail-scroll">${cards}</div>`;
+    const scroll = rail.querySelector('.rail-scroll');
+    const sync = () => {
+        const max = scroll.scrollWidth - scroll.clientWidth;
+        // aria-disabled, not disabled: a disabled button would drop keyboard focus at the end of the row.
+        rail.querySelector('[data-dir="-1"]').setAttribute('aria-disabled', String(scroll.scrollLeft <= 4));
+        rail.querySelector('[data-dir="1"]').setAttribute('aria-disabled', String(scroll.scrollLeft >= max - 4));
+        rail.classList.toggle('fits', max <= 4);
+    };
+    scroll.addEventListener('scroll', sync, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(sync).observe(scroll);
+    requestAnimationFrame(sync);
+    return rail;
+}
+
+function stepRail(btn) {
+    if (btn.getAttribute('aria-disabled') === 'true') return;
+    const scroll = btn.closest('.doc-rail').querySelector('.rail-scroll');
+    scroll.scrollBy({ left: Number(btn.dataset.dir) * scroll.clientWidth * 0.8, behavior: scrollBehavior() });
+}
+
+function railSheetHtml(id) {
+    return `
+        <span class="rail-sheet">
+            <img src="${API_BASE}/documents/${encodeURIComponent(id)}/thumbnail" alt="" loading="lazy">
+            <span class="thumbnail-fallback">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            </span>
+        </span>`;
 }
 
 /** Totals, pages and facets all depend on exclusions, so whatever is on screen is re-fetched. */
@@ -1416,11 +1469,6 @@ async function performExport(exportType, includeText) {
     }
 }
 
-/** Duplicate marquee cards stay clickable (they pass under the pointer too) but are hidden from AT and the tab order. */
-function asDuplicateCards(html) {
-    return html.replace(/<(a|button) /g, '<$1 tabindex="-1" ');
-}
-
 /** Ask AI switched off by the server: no nav button, no view, and ?view=ask falls back to search. */
 function hideAskAi() {
     state.askDisabled = true;
@@ -1474,7 +1522,7 @@ async function init() {
     setupEventListeners();
     syncHeaderHeight();
     updateSearchTypeHint();
-    setFiltersOpen(!MOBILE_QUERY.matches);
+    setFiltersOpen(false);          // one tap away; opens by itself when a link arrives with filters set
     updateFiltersCount();
 
     // Single bootstrap request (stats + categories + keywords + settings) for faster load
@@ -1628,8 +1676,7 @@ function cacheElements() {
     elements.searchPageNumbers = document.getElementById('search-page-numbers');
     elements.searchPageInput = document.getElementById('search-page-input');
     elements.searchGoPage = document.getElementById('search-go-page');
-    elements.statsGrid = document.getElementById('stats-grid');
-    elements.statsDisplay = document.getElementById('stats-display');
+    elements.archiveIndex = document.getElementById('archive-index');
 
     // Browse
     elements.browseFilename = document.getElementById('browse-filename');
@@ -2036,7 +2083,7 @@ async function loadStats() {
         updateLLMStatus();
     } catch (error) {
         console.error('Error loading stats:', error);
-        elements.statsGrid.innerHTML = '<p class="error">Failed to load statistics. Make sure the server is running and documents are indexed.</p>';
+        setHidden(elements.archiveIndex, true);      // the search still works without the counts
     }
 }
 
@@ -2281,59 +2328,31 @@ function removePinnedSkeleton() {
 }
 
 function renderPinnedDocumentsBar(docs) {
-    const searchView = document.getElementById('search-view');
-    if (!searchView) return;
+    const extras = document.getElementById('home-extras');
+    if (!extras) return;
+    const existing = document.getElementById('pinned-documents-bar');
+    if (existing) existing.remove();
 
-    let pinnedBar = document.getElementById('pinned-documents-bar');
-    if (pinnedBar) pinnedBar.remove();
-
-    const generateCardHTML = (doc) => {
+    // The reason a document is featured is the headline; the file number identifies it.
+    const cards = docs.map(doc => {
         const id = String(doc.document_id);
+        const name = escapeHtml(doc.filename);
         return `
-        <a class="pinned-card" href="${escapeHtml(buildUrl({ doc: id }))}" data-action="open-doc" data-doc-id="${escapeHtml(id)}">
-            <div class="pinned-card-thumbnail">
-                <img src="${API_BASE}/documents/${encodeURIComponent(id)}/thumbnail" alt="" loading="lazy">
-                <div class="thumbnail-fallback">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                        <path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="pinned-card-content">
-                <div class="pinned-card-filename">${escapeHtml(doc.filename)}</div>
-                ${doc.reason ? `<div class="pinned-card-reason">"${escapeHtml(doc.reason)}"</div>` : ''}
-                <div class="pinned-card-meta">${escapeHtml(doc.category || 'Document')}</div>
-            </div>
+        <a class="rail-card" href="${escapeHtml(buildUrl({ doc: id }))}" data-action="open-doc" data-doc-id="${escapeHtml(id)}">
+            ${railSheetHtml(id)}
+            <span class="rail-headline">${doc.reason ? escapeHtml(doc.reason) : name}</span>
+            <span class="rail-meta">${doc.reason ? `<span class="rail-file">${name}</span>` : ''}${escapeHtml(doc.category || 'Document')}</span>
         </a>`;
-    };
-
-    const cardsHTML = docs.map(generateCardHTML).join('');
-
-    pinnedBar = document.createElement('div');
-    pinnedBar.id = 'pinned-documents-bar';
-    pinnedBar.className = 'pinned-documents-bar pinned-bar-fadein';
-    pinnedBar.innerHTML = `
-        <div class="pinned-header">
-            <span class="pinned-icon" aria-hidden="true">📌</span>
-            <h2 class="pinned-title">Featured Documents</h2>
-            <span class="pinned-subtitle">Controversial & Notable Files</span>
-            <button type="button" class="pinned-pause" data-action="toggle-pinned" aria-pressed="false">
-                <span class="pinned-pause-icon" aria-hidden="true">⏸</span><span class="pinned-pause-label">Pause</span>
-            </button>
-            <span class="pinned-suggestion-note">Have a document that should be featured? Use the "Send Feedback" form below to submit your suggestion!</span>
-        </div>
-        <div class="pinned-scroll-container" role="region" aria-label="Featured documents">
-            <div class="pinned-scroll" id="pinned-scroll">
-                ${cardsHTML}
-                <div class="pinned-dup" aria-hidden="true">${asDuplicateCards(cardsHTML)}</div>
-            </div>
-        </div>
-    `;
+    }).join('');
 
     removePinnedSkeleton();
-    const statsDisplay = document.getElementById('stats-display');
-    if (statsDisplay) statsDisplay.parentNode.insertBefore(pinnedBar, statsDisplay);
-    else searchView.appendChild(pinnedBar);
+    extras.appendChild(buildRail({
+        id: 'pinned-documents-bar',
+        title: 'Featured documents',
+        label: 'Featured documents',
+        note: '<button type="button" class="link-subtle" data-action="suggest-document">Suggest a document</button>',
+        cards
+    }));
 }
 
 // =============================================================================
@@ -2459,42 +2478,23 @@ async function loadCensoredBar() {
 }
 
 function renderCensoredBar(items, total) {
-    const searchView = document.getElementById('search-view');
-    if (!searchView) return;
+    const extras = document.getElementById('home-extras');
+    if (!extras) return;
     const existing = document.getElementById('censored-documents-bar');
     if (existing) existing.remove();
-    const card = (d) => `
-        <button type="button" class="pinned-card" data-action="open-compare" data-old="${escapeHtml(d.old_id)}" data-new="${escapeHtml(d.new_id)}" data-title="${escapeHtml(d.filename || '')}">
-            <div class="pinned-card-thumbnail">
-                <img src="${API_BASE}/documents/${encodeURIComponent(d.new_id)}/thumbnail" alt="" loading="lazy">
-                <div class="thumbnail-fallback"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div>
-            </div>
-            <div class="pinned-card-content">
-                <div class="pinned-card-filename">${escapeHtml(d.filename || '')}</div>
-                <div class="pinned-card-reason removed">−${formatNumber(d.lines_removed || 0)} lines removed by DOJ</div>
-                <div class="pinned-card-meta">Set ${escapeHtml(d.dataset_num)} · click to compare</div>
-            </div>
-        </button>`;
-    const cards = items.map(card).join('');
-    const bar = document.createElement('div');
-    bar.id = 'censored-documents-bar';
-    bar.className = 'pinned-documents-bar pinned-bar-fadein';
-    bar.innerHTML = `
-        <div class="pinned-header">
-            <span class="pinned-icon" aria-hidden="true">🚩</span>
-            <h2 class="pinned-title">Altered by DOJ</h2>
-            <span class="pinned-subtitle">Documents changed after release — see what was removed</span>
-            <button type="button" class="pinned-pause" data-action="toggle-pinned" aria-pressed="false">
-                <span class="pinned-pause-icon" aria-hidden="true">⏸</span><span class="pinned-pause-label">Pause</span>
-            </button>
-            <span class="pinned-suggestion-note"><button type="button" class="inline-link link-subtle" data-action="open-gallery">View all ${formatNumber(total)} →</button></span>
-        </div>
-        <div class="pinned-scroll-container" role="region" aria-label="Documents altered by DOJ"><div class="pinned-scroll">${cards}<div class="pinned-dup" aria-hidden="true">${asDuplicateCards(cards)}</div></div></div>`;
-    const pinnedBar = document.getElementById('pinned-documents-bar');
-    const statsDisplay = document.getElementById('stats-display');
-    if (pinnedBar) pinnedBar.parentNode.insertBefore(bar, pinnedBar.nextSibling);
-    else if (statsDisplay) statsDisplay.parentNode.insertBefore(bar, statsDisplay);
-    else searchView.appendChild(bar);
+    const cards = items.map(d => `
+        <button type="button" class="rail-card" data-action="open-compare" data-old="${escapeHtml(d.old_id)}" data-new="${escapeHtml(d.new_id)}" data-title="${escapeHtml(d.filename || '')}">
+            ${railSheetHtml(d.new_id)}
+            <span class="rail-headline removed">${formatNumber(d.lines_removed || 0)} lines removed</span>
+            <span class="rail-meta"><span class="rail-file">${escapeHtml(d.filename || '')}</span>Data Set ${escapeHtml(d.dataset_num)}, compare versions</span>
+        </button>`).join('');
+    extras.appendChild(buildRail({
+        id: 'censored-documents-bar',
+        title: 'Altered by DOJ',
+        label: 'Documents altered by DOJ',
+        note: `<button type="button" class="link-subtle" data-action="open-gallery">View all ${formatNumber(total)}</button>`,
+        cards
+    }));
 }
 
 async function openAlteredGallery() {
@@ -2557,57 +2557,49 @@ async function loadSubcategories(category, target = 'search') {
     }
 }
 
+/** Open Browse showing exactly one source or file type (or everything). */
+async function openBrowseFor(category, fileType) {
+    state.browseCategory = category;
+    state.browseSubcategory = '';
+    state.browseFileType = fileType;
+    state.browseKeyword = '';
+    state.browseFilename = '';
+    state.browsePage = 0;
+    if (elements.browseFileType) elements.browseFileType.value = fileType;
+    if (elements.browseKeyword) elements.browseKeyword.value = '';
+    if (elements.browseFilename) elements.browseFilename.value = '';
+    await loadCategories();
+    setSelectValue(elements.browseCategory, category);
+    await loadSubcategories(category, 'browse');
+    switchView('browse', { userInitiated: true });
+    window.scrollTo({ top: 0 });
+}
+
 function renderStats() {
     if (!state.stats) return;
     const stats = state.stats;
     const fileTypes = stats.by_file_type || [];
     const pdfCount = fileTypes.find(f => f.file_type === 'pdf')?.count || 0;
     const documentCount = fileTypes.find(f => f.file_type === 'document')?.count || 0;
-    const totalDocCount = pdfCount + documentCount || stats.total_documents;
     const audioCount = fileTypes.find(f => f.file_type === 'audio')?.count || 0;
     const videoCount = fileTypes.find(f => f.file_type === 'video')?.count || 0;
     const imageCount = fileTypes.find(f => f.file_type === 'image')?.count || 0;
 
-    const card = (browse, icon, value, label, title, action) => `
-        <button type="button" class="stat-card file-type-card clickable" data-browse="${browse}" title="${title}">
-            <span class="stat-value"><span aria-hidden="true">${icon}</span> ${formatNumber(value)}</span>
-            <span class="stat-label">${label}</span>
-            <span class="stat-action">${action}</span>
+    const row = (attrs, label, count) => `
+        <button type="button" class="index-row" ${attrs}>
+            <span>${label}</span><span class="index-count" data-count>${formatNumber(count)}</span>
         </button>`;
-
-    elements.statsGrid.innerHTML = `
-        <button type="button" class="stat-card clickable" data-browse="all" title="Browse all files">
-            <span class="stat-value">${formatNumber(stats.total_documents)}</span>
-            <span class="stat-label">Total Files</span>
-            <span class="stat-action">Browse All →</span>
-        </button>
-        <div class="stat-card">
-            <div class="stat-value">${formatNumber(stats.total_pages)}</div>
-            <div class="stat-label">Total Pages</div>
-        </div>
-        ${card('documents', '📄', totalDocCount, 'Documents', 'Browse all documents', 'Browse →')}
-        ${card('audio', '🎵', audioCount, 'Audio Files', 'Browse audio files', 'Browse →')}
-        ${imageCount > 0 ? card('image', '🖼️', imageCount, 'Image Files', 'Browse image files', 'Browse →') : ''}
-        ${card('video', '🎬', videoCount, 'Video Files', 'Browse video files', 'Browse →')}
-    `;
-
-    elements.statsGrid.querySelectorAll('.stat-card.clickable').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            const browseType = btn.dataset.browse;
-            state.browseFileType = (browseType === 'all' || browseType === 'documents') ? '' : browseType;
-            state.browseCategory = '';
-            state.browseSubcategory = '';
-            state.browseKeyword = '';
-            state.browseFilename = '';
-            state.browsePage = 0;
-            if (elements.browseFileType) elements.browseFileType.value = state.browseFileType;
-            if (elements.browseCategory) elements.browseCategory.value = '';
-            if (elements.browseKeyword) elements.browseKeyword.value = '';
-            if (elements.browseFilename) elements.browseFilename.value = '';
-            await loadCategories();
-            await loadSubcategories('', 'browse');
-            switchView('browse', { userInitiated: true });
-        });
+    document.getElementById('index-total').innerHTML = `
+        <button type="button" class="index-all" data-kind=""><span data-count>${formatNumber(stats.total_documents)}</span> files</button>
+        <span class="index-pages">${formatNumber(stats.total_pages)} pages</span>`;
+    document.getElementById('source-list').innerHTML = (stats.by_category || [])
+        .map(c => `<li>${row(`data-set="${escapeHtml(c.category)}"`, escapeHtml(c.category), c.count)}</li>`).join('');
+    document.getElementById('media-list').innerHTML = [['audio', 'Audio', audioCount], ['image', 'Images', imageCount], ['video', 'Video', videoCount]]
+        .filter(([, , count]) => count > 0)
+        .map(([kind, label, count]) => `<li>${row(`data-kind="${kind}"`, label, count)}</li>`).join('');
+    setHidden(elements.archiveIndex, false);
+    elements.archiveIndex.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => openBrowseFor(btn.dataset.set || '', btn.dataset.kind || ''));
     });
 
     // Also update the file type filter with counts

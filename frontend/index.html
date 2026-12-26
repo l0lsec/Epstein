@@ -39,7 +39,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script>try{if(localStorage.getItem("ageVerified"))document.documentElement.classList.add("age-ok")}catch(e){}</script>
-    <link rel="stylesheet" href="/static/styles.css?v=65">
+    <link rel="stylesheet" href="/static/styles.css?v=66">
 
     <!-- Structured Data (JSON-LD) -->
     <script type="application/ld+json">
@@ -128,8 +128,9 @@
         <!-- Search View -->
         <section id="search-view" class="view active" aria-labelledby="search-heading">
             <div class="hero">
+                <div class="hero-main">
                 <h1 class="hero-title" id="search-heading">Search the Epstein Files</h1>
-                <p class="hero-subtitle">Search, view, and explore the DOJ's Epstein Files &mdash; documents, PDFs, audio and video in one place as they are released.</p>
+                <p class="hero-subtitle">Documents, audio and video released by the DOJ, the FBI, Congress and the courts, searchable in one place.</p>
 
                 <div class="search-container" role="search">
                     <div class="search-box">
@@ -145,7 +146,7 @@
                                     <path d="M5 12h14m-7-7l7 7-7 7"/>
                                 </svg>
                             </button>
-                            <button type="button" id="clear-search-btn" class="clear-search-btn hidden" title="Clear search and reset filters">
+                            <button type="button" id="clear-search-btn" class="clear-search-btn hidden" aria-label="Clear search" title="Clear search and reset filters">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <path d="M18 6L6 18M6 6l12 12"/>
                                 </svg>
@@ -154,8 +155,16 @@
                         </div>
                     </div>
 
+                    <p class="try-searches">
+                        <span>Try</span>
+                        <a href="/?q=flight+logs" data-action="try-search" data-query="flight logs">flight logs</a>
+                        <a href="/?q=deposition" data-action="try-search" data-query="deposition">deposition</a>
+                        <a href="/?q=Palm+Beach" data-action="try-search" data-query="Palm Beach">Palm Beach</a>
+                        <a href="/?q=Zorro+Ranch" data-action="try-search" data-query="Zorro Ranch">Zorro Ranch</a>
+                    </p>
+
                     <div class="search-extras">
-                        <button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="true" aria-controls="search-filters">
+                        <button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="search-filters">
                             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
                             <span>Filters</span>
                             <span class="filters-count hidden" id="filters-count" aria-hidden="true"></span>
@@ -166,14 +175,14 @@
                                 <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
                                 <line x1="12" y1="17" x2="12.01" y2="17"/>
                             </svg>
-                            <span>Search Tips &amp; Boolean Operators</span>
+                            <span>Search tips</span>
                             <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
                                 <polyline points="6 9 12 15 18 9"/>
                             </svg>
                         </button>
                     </div>
 
-                    <div class="search-options" id="search-filters" role="group" aria-label="Search filters">
+                    <div class="search-options hidden" id="search-filters" role="group" aria-label="Search filters">
                         <div class="option-group">
                             <label for="search-type">Search type:</label>
                             <select id="search-type" aria-describedby="search-type-hint">
@@ -279,9 +288,24 @@
                         <div class="feedback-terms" id="feedback-terms"></div>
                     </div>
                 </div>
+                </div>
+
+                <!-- What the archive holds. Every number opens the matching Browse list. -->
+                <aside id="archive-index" class="archive-index" aria-labelledby="index-heading">
+                    <h2 id="index-heading">In the archive</h2>
+                    <div id="index-total" class="index-total"></div>
+                    <ul id="source-list" class="index-list" aria-label="Files by source">
+                        <li class="index-row is-loading"></li>
+                        <li class="index-row is-loading"></li>
+                        <li class="index-row is-loading"></li>
+                        <li class="index-row is-loading"></li>
+                        <li class="index-row is-loading"></li>
+                    </ul>
+                    <ul id="media-list" class="index-media" aria-label="Audio, images and video"></ul>
+                </aside>
             </div>
 
-            <!-- Everything below the search box; hidden while results are showing -->
+            <!-- Below the search box; hidden while results are showing -->
             <div id="home-extras" class="home-extras">
                 <aside class="donation-banner" id="donation-banner" aria-label="Support this archive">
                     <span class="banner-text">Server costs are growing with the archive. If this site has helped you, a small donation keeps it free and online.</span>
@@ -289,25 +313,16 @@
                     <button type="button" class="banner-dismiss" data-action="dismiss-banner" aria-label="Dismiss banner">&times;</button>
                 </aside>
 
-                <div id="pinned-documents-skeleton" class="pinned-documents-bar pinned-skeleton" aria-hidden="true">
-                    <div class="pinned-header">
-                        <span class="pinned-icon">📌</span>
-                        <span class="pinned-title">Featured Documents</span>
-                        <span class="pinned-subtitle">Controversial & Notable Files</span>
+                <div id="pinned-documents-skeleton" class="doc-rail is-skeleton" aria-hidden="true">
+                    <div class="rail-header"><span class="rail-title">Featured documents</span></div>
+                    <div class="rail-scroll">
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
+                        <div class="rail-card"><div class="rail-sheet"></div></div>
                     </div>
-                    <div class="pinned-scroll-container">
-                        <div class="pinned-scroll-skeleton">
-                            <div class="pinned-card-skeleton"></div>
-                            <div class="pinned-card-skeleton"></div>
-                            <div class="pinned-card-skeleton"></div>
-                            <div class="pinned-card-skeleton"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="stats-display" class="stats-container">
-                    <h2 class="stats-title">Archive Statistics</h2>
-                    <div id="stats-grid" class="stats-grid"></div>
                 </div>
             </div>
 
@@ -1112,7 +1127,7 @@
     <div id="toast-region" class="toast-region" role="region" aria-label="Notifications" data-keep-active></div>
 
     <script src="https://www.google.com/recaptcha/api.js?render=6Lf9EDYsAAAAANDlA_xYFIM7Ylccgmc24LhZgDIr" async defer></script>
-    <script src="/static/app.js?v=59"></script>
+    <script src="/static/app.js?v=60"></script>
 </body>
 </html>
 
