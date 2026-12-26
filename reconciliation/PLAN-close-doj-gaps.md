@@ -1,6 +1,17 @@
 # Plan: close the DOJ gaps in Data Sets 9, 10 and 11
 
-Status 2026-11-21: Phase 0 code is done on branch `doj-gap-ingest` (not committed or deployed). It also fixes a vector-store bug found along the way: adding documents to a lazily loaded store saved only the new vectors over the whole store. Nothing has been downloaded and nothing on the site has changed.
+Status 2026-12-26: done. Every number in Data Sets 9, 10 and 11 is accounted for.
+
+- 225,533 documents added; the site lists 1,445,641 in all (17 of them a separate FBI Vault series).
+- Numbering check over the site's own listing, EFTA00039025 to EFTA02730260: Data Set 11 has no
+  breaks. Data Sets 9 and 10 have breaks only at the numbers below.
+- 53 files DOJ cannot serve are in `missing_documents` (`ops/doj-load-missing.sh`): 48 stored
+  empty, 1 broken, 4 damaged with no readable page. None are withdrawn.
+- 16 more numbers already had records and needed nothing.
+- 4 PDFs that DOJ stores cut short were indexed with the 29 pages that can be read.
+- No audio or video came with the gap files, so there was nothing to transcribe.
+
+Status 2026-11-21 (kept for history): Phase 0 code is done on branch `doj-gap-ingest` (not committed or deployed). It also fixes a vector-store bug found along the way: adding documents to a lazily loaded store saved only the new vectors over the whole store. Nothing has been downloaded and nothing on the site has changed.
 
 ## Where we start
 
