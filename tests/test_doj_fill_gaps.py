@@ -2,6 +2,7 @@
 Run: python -m unittest discover -s tests"""
 
 import importlib.util
+import hashlib
 import json
 import tempfile
 import threading
@@ -28,8 +29,9 @@ def fake_page_count(path: Path) -> int:
 class FakeDOJ:
     """Serves FILES[(ds, name)]; sends the age-check redirect without the cookie."""
 
-    def __init__(self, files, html_for=(), refuse=False):
+    def __init__(self, files, html_for=(), refuse=False, etag_matches=True):
         self.files, self.html_for, self.refuse = files, set(html_for), refuse
+        self.etag_matches = etag_matches  # False: ETags that are not the body's MD5
         self.requests = []
         owner = self
 
@@ -55,11 +57,14 @@ class FakeDOJ:
                 if body is None:
                     return self._send(404, b"not found", "text/html")
                 ctype = "application/pdf" if name.endswith(".pdf") else "video/mp4"
-                self._send(200, body, ctype)
+                etag = hashlib.md5(body).hexdigest() if owner.etag_matches else "abc123"
+                self._send(200, body, ctype, etag)
 
-            def _send(self, code, body, ctype):
+            def _send(self, code, body, ctype, etag=None):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
+                if etag:
+                    self.send_header("ETag", f'"{etag}"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -179,6 +184,69 @@ class GapFill(unittest.TestCase):
             doj.close()
         self.assertIn("not the file", f.stop_reason)
         self.assertFalse(list(self.out.rglob("EFTA*")))
+
+
+    def test_empty_pdf_from_doj_is_logged_and_skipped(self):
+        files = {**FILES, (9, "EFTA00000099.pdf"): b""}
+        doj = FakeDOJ(files)
+        try:
+            f = self._run(doj, [(9, 99, 105)])
+        finally:
+            doj.close()
+        self.assertEqual(f.stop_reason, "")
+        ev = self._events()
+        self.assertIn({"type": "empty", "efta": 99},
+                      [{"type": e["type"], "efta": e.get("efta")} for e in ev if e["type"] == "empty"])
+        self.assertEqual(sorted(e["name"] for e in ev if e["type"] == "file"),
+                         ["EFTA00000100.pdf", "EFTA00000103.pdf", "EFTA00000105.mp4"])
+        self.assertEqual(ev[-1]["type"], "gap_done")
+        self.assertEqual(fg.summarize(self.out / "ledger.jsonl")[9]["empty_at_doj"], 1)
+        self.assertFalse(list(self.out.rglob("*.part")))
+
+    def test_empty_answer_that_is_not_the_stored_object_stops_the_run(self):
+        files = {(9, "EFTA00000300.pdf"): b""}
+        doj = FakeDOJ(files, etag_matches=False)
+        try:
+            f = self._run(doj, [(9, 300, 300)])
+        finally:
+            doj.close()
+        self.assertIn("not the file", f.stop_reason)
+
+    def test_broken_file_stored_at_doj_is_kept_aside_and_skipped(self):
+        noise = bytes(range(43))
+        files = {**FILES, (9, "EFTA00000099.pdf"): noise}
+        doj = FakeDOJ(files)
+        try:
+            f = self._run(doj, [(9, 99, 105)])
+        finally:
+            doj.close()
+        self.assertEqual(f.stop_reason, "")
+        ev = self._events()
+        broken = [e for e in ev if e["type"] == "broken"]
+        self.assertEqual([(e["efta"], e["bytes"]) for e in broken], [(99, 43)])
+        self.assertEqual((self.out / "doj-broken" / "Data Set 9" / "EFTA00000099.pdf").read_bytes(), noise)
+        self.assertFalse((self.out / "DOJ Disclosures" / "Data Set 9" / "EFTA00000099.pdf").exists())
+        self.assertIn("EFTA00000100.pdf", [e["name"] for e in ev if e["type"] == "file"])
+        self.assertEqual(fg.summarize(self.out / "ledger.jsonl")[9]["broken_at_doj"], 1)
+
+    def test_pdf_that_will_not_open_and_is_not_verified_stops_the_run(self):
+        files = {(9, "EFTA00000400.pdf"): b"%PDF-1.7 truncated"}
+        doj = FakeDOJ(files, etag_matches=False)
+        try:
+            f = self._run(doj, [(9, 400, 400)])
+        finally:
+            doj.close()
+        self.assertIn("not the file", f.stop_reason)
+
+    def test_a_run_of_stored_empty_pdfs_does_not_stop_the_run(self):
+        files = {(9, f"EFTA{n:08d}.pdf"): b"" for n in range(300, 310)}
+        doj = FakeDOJ(files)
+        try:
+            f = self._run(doj, [(9, 300, 309)])
+        finally:
+            doj.close()
+        self.assertEqual(f.stop_reason, "")
+        self.assertEqual(fg.summarize(self.out / "ledger.jsonl")[9]["empty_at_doj"], 10)
 
 
 if __name__ == "__main__":

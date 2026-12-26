@@ -98,7 +98,7 @@ class Ledger:
             self.cursor[key] = ev["efta"] + max(1, ev["pages"])
             self.files += 1
             self.bytes += ev["bytes"]
-        elif ev["type"] == "miss":
+        elif ev["type"] in ("miss", "empty", "broken"):
             self.cursor[key] = ev["efta"] + 1
         elif ev["type"] in ("gap_done", "unresolved"):
             self.done.add(key)
@@ -149,8 +149,8 @@ class Fetcher:
         time.sleep(max(0.0, slot - now))
 
     def get(self, url: str, dest_tmp: Path):
-        """Returns (status, content_type, bytes_written). Writes the body to dest_tmp
-        only for a 200 response."""
+        """Returns (status, content_type, bytes_written, etag). Writes the body to
+        dest_tmp only for a 200 response."""
         backoff = 30
         while True:
             self._wait_turn()
@@ -165,7 +165,8 @@ class Fetcher:
                     with open(dest_tmp, "wb") as out:
                         shutil.copyfileobj(r, out, 1 << 20)
                     self._refusals = 0
-                    return 200, ctype, dest_tmp.stat().st_size
+                    etag = (r.headers.get("ETag") or "").strip('"').lower()
+                    return 200, ctype, dest_tmp.stat().st_size, etag
             except urllib.error.HTTPError as e:
                 if e.code in (301, 302, 303, 307, 308):
                     loc = e.headers.get("Location", "")
@@ -175,7 +176,7 @@ class Fetcher:
                     raise StopRun(f"unexpected redirect to {loc} for {url}")
                 if e.code == 404:
                     self._refusals = 0
-                    return 404, "", 0
+                    return 404, "", 0, ""
                 if e.code in (403, 429):
                     self._refusals += 1
                     if self._refusals >= self.max_refusals:
@@ -220,6 +221,16 @@ def looks_like(ext: str, ctype: str, head: bytes) -> bool:
 
 # ------------------------------------------------------------------------ the run
 
+BAD_AT_DOJ = object()  # _try_number's marker: DOJ stores this number as an empty/broken file
+
+
+def _is_stored_object(path: Path, etag: str) -> bool:
+    """True when the body is exactly the object S3 stores (single-part ETag = MD5)."""
+    if not etag or "-" in etag:
+        return False
+    return hashlib.md5(path.read_bytes()).hexdigest() == etag
+
+
 class GapFiller:
     def __init__(self, fetcher: Fetcher, ledger: Ledger, out: Path, *, max_probes: int,
                  max_files: int, max_bytes: int, min_free_bytes: int,
@@ -260,16 +271,35 @@ class GapFiller:
             name = f"EFTA{n:08d}{ext}"
             dest = folder / name
             tmp = folder / (name + ".part")
-            status, ctype, size = self.f.get(self.f.url_for(ds, name), tmp)
+            status, ctype, size, etag = self.f.get(self.f.url_for(ds, name), tmp)
             if status == 404:
                 continue
             with open(tmp, "rb") as fh:
                 head = fh.read(8)
-            if not size or not looks_like(ext, ctype, head):
+            ok = bool(size) and looks_like(ext, ctype, head)
+            pages = 1
+            if ok and ext == ".pdf":
+                try:
+                    pages = self.page_counter(tmp)
+                except Exception:
+                    ok = False
+            if not ok:
+                # DOJ stores some numbers as empty or broken files (EFTA00326497 is 0 bytes,
+                # EFTA00774768 is 43 bytes of noise). When the body's MD5 equals the S3
+                # ETag, this is DOJ's own stored object, not an error page or throttling:
+                # log it, keep a copy of the bytes as evidence, and go on. Anything else
+                # stops the run.
+                if _is_stored_object(tmp, etag):
+                    if size:
+                        bad = self.out / "doj-broken" / f"Data Set {ds}"
+                        bad.mkdir(parents=True, exist_ok=True)
+                        os.replace(tmp, bad / name)
+                    else:
+                        tmp.unlink(missing_ok=True)
+                    return BAD_AT_DOJ, ("empty" if not size else "broken"), name, size
                 tmp.unlink(missing_ok=True)
                 raise StopRun(f"{name}: got {ctype or 'no content type'} ({size} bytes), "
                               "not the file; check it by hand")
-            pages = self.page_counter(tmp) if ext == ".pdf" else 1
             sha = hashlib.sha256(tmp.read_bytes()).hexdigest()
             os.replace(tmp, dest)
             return name, dest, size, pages, sha
@@ -289,6 +319,13 @@ class GapFiller:
                 self._halt(reason)
                 return
             hit = self._try_number(ds, n)
+            if hit and hit[0] is BAD_AT_DOJ:
+                _, kind, bad_name, size = hit
+                self.ledger.write({"type": kind, "gap": key, "ds": ds, "efta": n,
+                                   "name": bad_name, "bytes": size})
+                n += 1
+                probes = 0
+                continue
             if hit:
                 name, _dest, size, pages, sha = hit
                 self.ledger.write({"type": "file", "gap": key, "ds": ds, "efta": n,
@@ -326,7 +363,8 @@ class GapFiller:
 
 def summarize(ledger_path: Path) -> dict:
     by_ds = defaultdict(lambda: {"files": 0, "bytes": 0, "pages": 0, "misses": 0,
-                                 "gaps_done": 0, "unresolved": 0})
+                                 "empty_at_doj": 0, "broken_at_doj": 0, "gaps_done": 0,
+                                 "unresolved": 0})
     with open(ledger_path) as f:
         for line in f:
             ev = json.loads(line)
@@ -337,6 +375,10 @@ def summarize(ledger_path: Path) -> dict:
                 s["pages"] += ev["pages"]
             elif ev["type"] == "miss":
                 s["misses"] += 1
+            elif ev["type"] == "empty":
+                s["empty_at_doj"] += 1
+            elif ev["type"] == "broken":
+                s["broken_at_doj"] += 1
             elif ev["type"] == "gap_done":
                 s["gaps_done"] += 1
             elif ev["type"] == "unresolved":
