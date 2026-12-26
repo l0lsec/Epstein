@@ -108,6 +108,19 @@ class IngestRemote(unittest.TestCase):
         self.assertIn("no <batch>/extracted_text", r.stderr)
         self.assertFalse((self.site / "epstein.db").exists())
 
+    def test_missing_files_are_recorded_once_and_never_for_a_listed_document(self):
+        self.assertEqual(self._run("ingest", str(self.archive)).returncode, 0)
+        r = self._run("missing", "9:EFTA00326497.pdf", "9:EFTA00090001.pdf")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 added, 0 already listed, 1 in all", r.stdout)
+        self.assertIn("EFTA00090001.pdf", r.stdout.split("skipped")[1])
+        self.assertIn("0 added, 1 already listed", self._run("missing", "9:EFTA00326497.pdf").stdout)
+        with sqlite3.connect(self.site / "epstein.db") as con:
+            rows = con.execute("SELECT filename, url, dataset_num, check_count FROM missing_documents").fetchall()
+        self.assertEqual(rows, [("EFTA00326497.pdf",
+                                 "https://www.justice.gov/epstein/files/DataSet%209/EFTA00326497.pdf", 9, 2)])
+        self.assertNotEqual(self._run("missing", "9:../x.pdf").returncode, 0)
+
     def test_check_reports_readiness(self):
         r = self._run("check")
         self.assertIn("run_py_has_ingest_batch=yes", r.stdout)

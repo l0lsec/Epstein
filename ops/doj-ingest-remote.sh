@@ -5,6 +5,8 @@
 #   check                 print the VM's readiness as key=value lines, change nothing
 #   ingest <archive>      unpack one batch archive (made by doj-prepare-batch.py pack)
 #                         and run `run.py ingest-batch` on it
+#   missing <DS:FILE>...  record files DOJ cannot serve in missing_documents (the admin
+#                         list of missing files); a file the site already has is skipped
 #
 # The ingest runs as the service's user with the service's environment file, through
 # systemd-run, so it sees the same R2 settings as the site even when .env is readable
@@ -121,9 +123,47 @@ cmd_ingest() {
     return "$rc"
 }
 
+cmd_missing() {
+    [ "$#" -gt 0 ] || { echo "usage: missing <DS:FILE>..." >&2; return 64; }
+    local code run=()
+    # A short transaction with a long wait, so it queues behind the site's own writes.
+    code='
+import re, sqlite3, sys
+con = sqlite3.connect("file:epstein.db?mode=rw", uri=True, timeout=60)
+added = known = 0
+listed = []
+with con:
+    for item in sys.argv[1:]:
+        m = re.fullmatch(r"(\d{1,2}):(EFTA\d{8}\.\w{2,4})", item)
+        if not m:
+            sys.exit(f"bad item: {item}")
+        ds, name = int(m[1]), m[2]
+        if con.execute("SELECT 1 FROM documents WHERE path = ?",
+                       (f"DOJ Disclosures/Data Set {ds}/{name}",)).fetchone():
+            listed.append(name)
+            continue
+        old = con.execute("SELECT 1 FROM missing_documents WHERE filename = ? AND dataset_num = ?",
+                          (name, ds)).fetchone()
+        con.execute("""INSERT INTO missing_documents (filename, url, dataset_num, page_found_on)
+                       VALUES (?, ?, ?, NULL)
+                       ON CONFLICT(filename, dataset_num) DO UPDATE SET
+                           last_checked = CURRENT_TIMESTAMP, check_count = check_count + 1""",
+                    (name, f"https://www.justice.gov/epstein/files/DataSet%20{ds}/{name}", ds))
+        added += not old
+        known += bool(old)
+total = con.execute("SELECT COUNT(*) FROM missing_documents").fetchone()[0]
+print(f"missing_documents: {added} added, {known} already listed, {total} in all")
+if listed:
+    print("skipped, the site has a record for them: " + " ".join(listed))
+'
+    if [ "$RUN_AS" != direct ]; then run=(sudo -u "$(service_user)"); fi
+    (cd "$REMOTE_DIR" && ${run[@]+"${run[@]}"} "$PY" -c "$code" "$@" </dev/null)
+}
+
 case "${1:-}" in
 check) cmd_check ;;
+missing) shift; cmd_missing "$@" ;;
 prepare) cmd_prepare_staging ;;
 ingest) cmd_ingest "${2:?usage: ingest <archive.tar.gz>}" ;;
-*) echo "usage: $0 check | prepare | ingest <archive.tar.gz>" >&2; exit 64 ;;
+*) echo "usage: $0 check | prepare | ingest <archive.tar.gz> | missing <DS:FILE>..." >&2; exit 64 ;;
 esac
