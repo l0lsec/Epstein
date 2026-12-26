@@ -48,8 +48,8 @@ If you operate a public deployment, please honor takedown requests from victims,
 |----------|-----------|-------------|--------|
 | DOJ Disclosures | ~1,156,000 | Evidence files, flight logs, contact books, reports | [justice.gov/epstein/doj-disclosures](https://www.justice.gov/epstein/doj-disclosures) |
 | House Disclosures | ~18,800 | DOJ-OGR scanned documents (JPG/TIF), video (MP4), audio (WAV) | House Oversight Committee (Google Drive) |
-| Court Records | ~12,100 | Legal filings from ~49 cases (Giuffre, Maxwell, USVI v. JPMorgan, et al.) | [justice.gov/epstein/court-records](https://www.justice.gov/epstein/court-records) |
-| FOIA Files | ~110 | FBI, CBP, BOP, and Florida state FOIA releases | [justice.gov/epstein/foia](https://www.justice.gov/epstein/foia) |
+| Court Records | ~12,100 | Legal filings from ~49 cases (Giuffre, Maxwell, USVI v. JPMorgan, et al.) | First published in the [DOJ Epstein Library](https://www.justice.gov/epstein); section no longer listed there (checked December 2026) |
+| FOIA Files | ~110 | FBI, CBP, BOP, and Florida state FOIA releases | First published in the [DOJ Epstein Library](https://www.justice.gov/epstein); section no longer listed there (checked December 2026) |
 | FBI Vault | ~15 | FBI "Jeffrey Epstein" Vault release (multi-part PDF set) | [vault.fbi.gov](https://vault.fbi.gov) |
 
 **Total: ~1,187,160 documents across ~2,259,500 pages** (live counts are reported by `/api/stats`)
