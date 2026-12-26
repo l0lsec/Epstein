@@ -325,6 +325,11 @@ function togglePopover(btn, force) {
     if (open) closePopovers(menu);
     menu.classList.toggle('hidden', !open);
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (menu.classList.contains('exclude-menu')) {
+        // Opens rightwards; flips when its button sits too close to the right edge for that to fit.
+        menu.classList.remove('align-right');
+        if (open) menu.classList.toggle('align-right', menu.getBoundingClientRect().right > document.documentElement.clientWidth - 8);
+    }
     if (open && menu.getAttribute('role') === 'menu') {
         const first = menu.querySelector('[role="menuitem"]');
         if (first) first.focus();

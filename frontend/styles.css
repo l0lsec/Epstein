@@ -1391,16 +1391,28 @@ body {
 }
 
 /* Browse View */
+/* One slim row (title left, count + export right) so the filters and documents start near the top. */
 .browse-header {
-    text-align: center;
-    padding: var(--space-sm) 0 var(--space-2xl) 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm) var(--space-lg);
+    margin-bottom: var(--space-md);
+}
+
+.browse-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-md);
 }
 
 .browse-header h1 {
     font-family: var(--font-display);
-    font-size: 3.5rem;
+    font-size: 2.25rem;
     font-weight: 500;
-    margin-bottom: var(--space-sm);
+    line-height: 1.2;
     background: linear-gradient(135deg, var(--text-primary) 0%, var(--accent) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
@@ -1411,20 +1423,12 @@ body {
     color: var(--text-secondary);
 }
 
-.browse-logo {
-    display: block;
-    width: 140px;
-    height: auto;
-    margin: var(--space-lg) auto 0 auto;
-    border-radius: 12px;
-}
-
 .browse-filters {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-md);
     align-items: center;
-    margin-bottom: var(--space-xl);
+    margin-bottom: var(--space-lg);
     padding: var(--space-md);
     background: var(--bg-secondary);
     border-radius: 8px;
@@ -1465,10 +1469,6 @@ body {
     color: var(--text-primary);
     font-family: var(--font-body);
     font-size: 0.9rem;
-}
-
-.browse-filters .pagination-info {
-    margin-left: auto;
 }
 
 /* Exclude Dropdown - matches existing select/dropdown styling */
@@ -1524,6 +1524,11 @@ body {
 }
 
 .exclude-menu.hidden { display: none; }
+
+.exclude-menu.align-right {
+    left: auto;
+    right: 0;
+}
 
 .exclude-options label {
     display: flex;
@@ -3484,17 +3489,39 @@ a.modal-tab.doj-link {
     margin-bottom: var(--space-lg);
 }
 
-.about-logo {
+/* About: small logo beside the title, then straight into the text. Privacy shares .about-content, so scope here. */
+.about-header {
     display: flex;
-    justify-content: center;
-    margin: var(--space-lg) 0 var(--space-2xl);
+    align-items: center;
+    gap: var(--space-md);
+    margin-bottom: var(--space-lg);
 }
 
-.about-logo img {
-    width: 280px;
-    max-width: 70%;
+.about-header img {
+    flex-shrink: 0;
+    width: 96px;
     height: auto;
-    border-radius: 12px;
+    margin: -8px 0 -8px -9px;   /* the PNG has a transparent rim: line the visible logo up with the text */
+}
+
+.about-content .about-header h1 {
+    margin-bottom: 0;
+    font-size: 2.25rem;
+    line-height: 1.2;
+    text-align: left;
+}
+
+#about-view .about-section {
+    margin-bottom: var(--space-xl);
+}
+
+#about-view .about-section ul {
+    margin: var(--space-xs) 0 var(--space-sm);
+}
+
+#about-view .about-section li {
+    padding-top: var(--space-xs);
+    padding-bottom: var(--space-xs);
 }
 
 .footer a {
@@ -3979,7 +4006,6 @@ a.modal-tab.doj-link {
     .summary-text h3 { font-size: 1rem; }
     
     /* Mobile Page Titles - Reduced Spacing */
-    .browse-header h1,
     .ask-header h1,
     .about-content h1 {
         font-size: 2rem;
@@ -3987,7 +4013,6 @@ a.modal-tab.doj-link {
         margin-bottom: var(--space-xs);
     }
     
-    .browse-header,
     .ask-header {
         padding: var(--space-md) 0 var(--space-lg) 0;
     }
@@ -6063,5 +6088,73 @@ html {
         padding-left: 8px;
         padding-right: 8px;
         font-size: 0.8rem;
+    }
+}
+
+/* ---- Compact page headers on tablets and phones ----------------------------------------------------------------- */
+/* Not enough width for title + tagline + count + export in one row: the tagline gives way. */
+@media (max-width: 900px) {
+    .browse-title p {
+        display: none;
+    }
+}
+
+@media (max-width: 600px) {
+    /* Title and Export share the first row, the count sits under the title. */
+    .browse-header {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 0 var(--space-sm);
+        margin-bottom: var(--space-sm);
+    }
+
+    .browse-header .pagination-info {
+        display: contents;
+    }
+
+    .browse-header .export-btn {
+        grid-area: 1 / 2;
+    }
+
+    #browse-count {
+        grid-area: 2 / 1 / auto / -1;
+        min-height: 1.6em;   /* the filters must not jump when the count arrives */
+        color: var(--text-secondary);
+    }
+
+    .browse-header h1,
+    .about-content .about-header h1 {
+        font-size: 1.6rem;
+    }
+
+    .about-header img {
+        width: 72px;
+        margin: -6px 0 -6px -7px;
+    }
+
+    /* Filters pair up two per row instead of one half-empty row each. */
+    .browse-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-sm);
+        margin-bottom: var(--space-md);
+        padding: var(--space-sm);
+    }
+
+    .browse-filters .filename-search,
+    #browse-subcategory,
+    #browse-clear {
+        grid-column: 1 / -1;
+    }
+
+    .browse-filters select,
+    .browse-filters .exclude-toggle-btn {
+        width: 100%;
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    #browse-clear {
+        justify-content: center;
     }
 }
