@@ -39,7 +39,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script>try{if(localStorage.getItem("ageVerified"))document.documentElement.classList.add("age-ok")}catch(e){}</script>
-    <link rel="stylesheet" href="/static/styles.css?v=67">
+    <link rel="stylesheet" href="/static/styles.css?v=68">
 
     <!-- Structured Data (JSON-LD) -->
     <script type="application/ld+json">
@@ -524,96 +524,123 @@
 
         <!-- About View -->
         <section id="about-view" class="view" aria-labelledby="about-heading">
-            <div class="about-content">
-                <div class="about-header">
-                    <img src="/static/logo1-about.png?v=1" alt="Epstein Files Public Archive logo" width="96" height="96">
-                    <h1 id="about-heading">About This Archive</h1>
-                </div>
-
-                <div class="about-section about-statement">
-                    <h2>Transparency & Integrity Statement</h2>
-                    <p>This platform exists to improve public access to documents released in connection with investigations and legal proceedings involving Jeffrey Epstein. Our goal is simple: <strong>make publicly released documents easier to search, access, and analyze — without altering the official record.</strong></p>
-                    <p>This website is not affiliated with any government agency and does not claim to be an official source. It functions solely as a structured, searchable mirror of publicly available records.</p>
-                </div>
-
-                <div class="about-section">
-                    <h2>Purpose</h2>
-                    <p>This platform provides public access to documents related to the Jeffrey Epstein case, including court records, DOJ disclosures, flight logs, and other official documents. It exists to:</p>
-                    <ul>
-                        <li>Support research</li>
-                        <li>Improve transparency</li>
-                        <li>Enable independent analysis</li>
-                        <li>Preserve public access</li>
-                    </ul>
-                    <p>The documents speak for themselves.</p>
-                </div>
-
-                <div class="about-section">
-                    <h2>Document Authenticity & Preservation</h2>
-                    <p>We adhere to the following integrity principles:</p>
-                    <ul>
-                        <li><strong>No Modifications</strong> — Documents are not edited, rewritten, summarized, or altered.</li>
-                        <li><strong>Redactions Preserved</strong> — All redactions remain exactly as released by the issuing authority.</li>
-                        <li><strong>Original Filenames Maintained</strong> — Files retain their original naming conventions whenever available.</li>
-                        <li><strong>Source Citations Provided</strong> — Each document includes a citation or reference to its original release location (e.g., court docket, DOJ release, congressional publication, or agency archive).</li>
-                        <li><strong>Release Metadata Displayed</strong> — Where possible, release batch information and dates are documented.</li>
-                    </ul>
-                </div>
-
-                <div class="about-section">
-                    <h2>Document Sources</h2>
-                    <p>All documents in this archive were downloaded directly from the <strong>U.S. Department of Justice, FBI, and Congressional Oversight Committees websites</strong>. These materials were publicly released as part of official disclosures related to the Jeffrey Epstein case.</p>
-                    
-                    <div class="redaction-notice">
-                        <span class="notice-icon">&#9888;&#65039;</span>
-                        <div class="notice-content">
-                            <strong>Important Note on Redactions:</strong>
-                            <p>The vast majority of documents in this archive are heavily redacted, with large portions of text blacked out. This makes many documents difficult or impossible to comprehend in their entirety. The redactions were applied by government agencies prior to public release. We present the documents exactly as they were released by the DOJ.</p>
-                        </div>
+            <div class="about-page">
+                <header class="about-lead">
+                    <div>
+                        <h1 id="about-heading">About This Archive</h1>
+                        <p class="lead">This archive makes publicly released documents about Jeffrey Epstein easier to search, read and analyze, <strong>without altering the official record.</strong></p>
+                        <p>It is an independent mirror of public records, built for research and transparency. It is not affiliated with any government agency and is not an official source. The documents speak for themselves.</p>
                     </div>
-                    
-                    <p class="source-note">The archive includes court records, evidence files, correspondence, flight logs, contact books, OIG reports, and other official documents from the Epstein Files.</p>
-                </div>
-                
-                <div class="about-section">
-                    <h2>Search & Indexing</h2>
-                    <p>Government repositories often publish large document sets in static or scanned formats that are difficult to search. This archive enhances accessibility by:</p>
-                    <ul>
-                        <li>Applying improved OCR where necessary</li>
-                        <li>Enabling full-text search across documents</li>
-                        <li>Semantic AI search for finding conceptually related documents</li>
-                        <li>LLM-powered Q&A for intelligent document analysis</li>
-                        <li>Standardizing indexing for consistency</li>
-                        <li>Structuring files into logical categories</li>
-                        <li>Removing broken links or inaccessible file paths</li>
-                    </ul>
-                    <p>These improvements affect only discoverability — not content.</p>
-                </div>
+                    <img src="/static/logo1-about.png?v=1" alt="Epstein Files Public Archive logo" width="220" height="220">
+                </header>
 
-                <div class="about-section">
-                    <h2>Verification & Source Integrity</h2>
-                    <p>Users are encouraged to verify documents against the original source links provided. This archive does not create new primary material and does not reinterpret official documents. It provides an organized access layer to materials already released to the public.</p>
-                </div>
+                <section class="fact fact-wide">
+                    <h2>Where the documents come from</h2>
+                    <div class="fact-body">
+                        <p>Every document was downloaded directly from the U.S. Department of Justice, the FBI or a congressional oversight committee, as part of an official release.</p>
+                        <ul class="sources">
+                            <li class="source">
+                                <h3>DOJ Disclosures</h3>
+                                <p>Evidence files, correspondence, flight logs, contact books, OIG reports and video.</p>
+                                <button type="button" class="source-files" data-action="browse-source" data-set="DOJ Disclosures">Browse files</button>
+                                <span class="source-official">Official source: <a href="https://www.justice.gov/epstein/doj-disclosures" target="_blank" rel="noopener noreferrer">justice.gov</a></span>
+                            </li>
+                            <li class="source">
+                                <h3>House Disclosures</h3>
+                                <p>Scanned documents, audio and video released by the House Oversight Committee.</p>
+                                <button type="button" class="source-files" data-action="browse-source" data-set="House Disclosures">Browse files</button>
+                                <span class="source-official">Official source: <a href="https://oversight.house.gov/release/oversight-committee-releases-epstein-records-provided-by-the-department-of-justice/" target="_blank" rel="noopener noreferrer">oversight.house.gov</a></span>
+                            </li>
+                            <li class="source">
+                                <h3>Court Records</h3>
+                                <p>Filings from dozens of cases, including Giuffre v. Maxwell and United States v. Maxwell.</p>
+                                <button type="button" class="source-files" data-action="browse-source" data-set="Court Records">Browse files</button>
+                                <span class="source-official">First published in the <a href="https://www.justice.gov/epstein" target="_blank" rel="noopener noreferrer">DOJ Epstein Library</a></span>
+                            </li>
+                            <li class="source">
+                                <h3>FOIA</h3>
+                                <p>Records released by Florida agencies, the FBI, Customs and Border Protection and the Bureau of Prisons.</p>
+                                <button type="button" class="source-files" data-action="browse-source" data-set="FOIA">Browse files</button>
+                                <span class="source-official">First published in the <a href="https://www.justice.gov/epstein" target="_blank" rel="noopener noreferrer">DOJ Epstein Library</a></span>
+                            </li>
+                            <li class="source">
+                                <h3>FBI Vault</h3>
+                                <p>The FBI's own Epstein release, and its series on the review of its investigative holdings.</p>
+                                <button type="button" class="source-files" data-action="browse-source" data-set="FBI Vault">Browse files</button>
+                                <span class="source-official">Official source: <a href="https://vault.fbi.gov/jeffrey-epstein" target="_blank" rel="noopener noreferrer">vault.fbi.gov</a></span>
+                            </li>
+                        </ul>
+                    </div>
+                </section>
 
-                <div class="about-section">
-                    <h2>Neutrality</h2>
-                    <p>This platform does not endorse or promote any narrative, theory, or interpretation. It exists solely to make public records searchable, verifiable, and preserved exactly as released.</p>
-                </div>
-                
-                <div class="about-section affiliate-section hidden" id="affiliate-section">
-                    <h2>Further Reading</h2>
+                <section class="fact">
+                    <h2>What we keep as released</h2>
+                    <div class="fact-body">
+                        <dl class="principles">
+                            <div><dt>No modifications</dt><dd>Documents are not edited, rewritten or altered.</dd></div>
+                            <div><dt>Redactions preserved</dt><dd>Every redaction stays exactly as the issuing authority released it.</dd></div>
+                            <div><dt>Original filenames</dt><dd>Files keep their original names whenever those are available.</dd></div>
+                            <div><dt>Source on every document</dt><dd>Each one names the release or court case it came from. Files from the numbered DOJ data sets also link to the original.</dd></div>
+                            <div><dt>Release details</dt><dd>Release batches and dates are shown where they are known.</dd></div>
+                            <div><dt>No point of view</dt><dd>We do not endorse or promote any narrative, theory or interpretation.</dd></div>
+                        </dl>
+                    </div>
+                </section>
+
+                <section class="fact">
+                    <h2>Why so much is blacked out</h2>
+                    <div class="fact-body with-sheet">
+                        <div>
+                            <p>The vast majority of these documents are heavily redacted, which makes many of them difficult or impossible to follow in full.</p>
+                            <p>Government agencies applied those redactions before release. We present the documents exactly as they were released.</p>
+                        </div>
+                        <div class="redacted-sheet" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                    </div>
+                </section>
+
+                <section class="fact">
+                    <h2>How search works</h2>
+                    <div class="fact-body">
+                        <p>Governments often publish large sets of scans that cannot be searched. We make them findable, and change nothing in the documents themselves.</p>
+                        <ul>
+                            <li>Text is read from scanned pages with OCR where a file has none.</li>
+                            <li>Full text search finds your exact words, names, dates and file numbers.</li>
+                            <li>Semantic search finds documents by meaning, even when the words differ.</li>
+                            <li id="about-ask-ai">Ask AI answers questions and points to the documents it used.</li>
+                            <li>Files are sorted into sets, sections and types you can filter.</li>
+                        </ul>
+                    </div>
+                </section>
+
+                <section class="fact">
+                    <h2>What to keep in mind</h2>
+                    <div class="fact-body">
+                        <ul>
+                            <li>We can only hold what has been publicly released.</li>
+                            <li>If an official source removes or changes a document, we may keep the last public version for the record.</li>
+                            <li>Text read by OCR can be incomplete or wrong. Check it against the page itself, and against the original source.</li>
+                            <li>If something looks wrong, <button type="button" class="link-subtle" data-action="open-feedback" data-type="content">tell us about it</button>.</li>
+                        </ul>
+                    </div>
+                </section>
+
+                <section class="fact affiliate-section hidden" id="affiliate-section">
+                    <h2>Further reading</h2>
+                    <div class="fact-body">
                     <p>Books, documentaries, and longform investigations that go deeper than the primary-source documents alone.</p>
                     <div class="affiliate-strip" id="affiliate-strip">
                         <!-- Populated by app.js from AFFILIATE_ITEMS -->
                     </div>
                     <p class="affiliate-disclosure">As an Amazon Associate, this site earns from qualifying purchases. Affiliate revenue helps cover server costs and does not influence what documents are surfaced.</p>
-                </div>
+                    </div>
+                </section>
 
                 <div class="ad-slot ad-slot-rectangle" id="ad-slot-about" data-ad-slot="about" aria-hidden="true"></div>
 
-                <div class="about-section creator">
-                    <h2>Created By</h2>
-                    <p><strong>Sedric Louissaint,</strong> a cybersecurity geek, penetration tester, and professional mixed martial artist.</p>
+                <section class="fact creator">
+                    <h2>Who runs it</h2>
+                    <div class="fact-body">
+                        <p><strong>Sedric Louissaint,</strong> a cybersecurity geek, penetration tester, and professional mixed martial artist.</p>
                     <div class="creator-links">
                         <a href="https://sedriclouissaint.com/" target="_blank" rel="noopener noreferrer">
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
@@ -641,22 +668,15 @@
                             GitHub
                         </a>
                     </div>
-                </div>
-                
-                <div class="about-section disclaimer">
-                    <h2>Limitations & Disclaimer</h2>
-                    <p>While every effort is made to maintain completeness and accuracy:</p>
-                    <ul>
-                        <li>Availability depends on what has been publicly released.</li>
-                        <li>If an official source removes or alters a document, this archive may retain the last publicly available version for record continuity.</li>
-                        <li>If discrepancies are discovered, users are encouraged to report them.</li>
-                        <li>We make no claims about the completeness or accuracy of OCR-extracted text.</li>
-                    </ul>
-                </div>
+                    </div>
+                </section>
 
-                <div class="about-section about-commitment">
-                    <p class="commitment-text">Transparency requires accessibility. Accessibility requires structure. Structure requires technical implementation.</p>
-                    <p class="commitment-text"><strong>This archive is built on the principle that public records should be searchable, verifiable, and preserved exactly as released.</strong></p>
+                <div class="about-end">
+                    <p>Public records should be searchable, verifiable, and preserved exactly as released.</p>
+                    <div class="about-actions">
+                        <a href="/" class="about-btn primary" data-action="goto-view" data-view="search">Search the archive</a>
+                        <a href="/?view=browse" class="about-btn" data-action="goto-view" data-view="browse">Browse all files</a>
+                    </div>
                 </div>
             </div>
         </section>
@@ -1127,7 +1147,7 @@
     <div id="toast-region" class="toast-region" role="region" aria-label="Notifications" data-keep-active></div>
 
     <script src="https://www.google.com/recaptcha/api.js?render=6Lf9EDYsAAAAANDlA_xYFIM7Ylccgmc24LhZgDIr" async defer></script>
-    <script src="/static/app.js?v=61"></script>
+    <script src="/static/app.js?v=62"></script>
 </body>
 </html>
 

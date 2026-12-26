@@ -120,10 +120,11 @@ const ACTIONS = {
         elements.searchInput.value = el.dataset.query;
         performSearch();
     },
-    'suggest-document': (el, e) => {
+    'browse-source': (el) => openBrowseFor(el.dataset.set, ''),
+    'open-feedback': (el, e) => {
         e.preventDefault();
         const type = document.getElementById('feedback-type');
-        type.value = 'pinned';
+        type.value = el.dataset.type;
         type.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
         type.focus({ preventScroll: true });
     }
@@ -1474,6 +1475,7 @@ function hideAskAi() {
     state.askDisabled = true;
     setHidden(document.querySelector('.nav-btn[data-view="ask"]'), true);
     setHidden(document.getElementById('ask-view'), true);
+    setHidden(document.getElementById('about-ask-ai'), true);
 }
 
 /** Both exclude menus mirror state.excludedCategories immediately (not only after the categories reload succeeds). */
@@ -2350,7 +2352,7 @@ function renderPinnedDocumentsBar(docs) {
         id: 'pinned-documents-bar',
         title: 'Featured documents',
         label: 'Featured documents',
-        note: '<button type="button" class="link-subtle" data-action="suggest-document">Suggest a document</button>',
+        note: '<button type="button" class="link-subtle" data-action="open-feedback" data-type="pinned">Suggest a document</button>',
         cards
     }));
 }
@@ -2600,6 +2602,14 @@ function renderStats() {
     setHidden(elements.archiveIndex, false);
     elements.archiveIndex.querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => openBrowseFor(btn.dataset.set || '', btn.dataset.kind || ''));
+    });
+
+    // The About page lists the same sources, with the same counts.
+    const counts = new Map((stats.by_category || []).map(c => [c.category, c.count]));
+    document.querySelectorAll('.source-files').forEach(btn => {
+        const count = counts.get(btn.dataset.set);
+        setHidden(btn.closest('.source'), !count);
+        if (count) btn.innerHTML = `<span data-count>${formatNumber(count)}</span> files`;
     });
 
     // Also update the file type filter with counts
