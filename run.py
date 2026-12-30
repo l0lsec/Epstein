@@ -134,7 +134,7 @@ def setup_foia(force=False):
     except ImportError as e:
         print(f"⚠ FOIA downloader not bundled with this repo: {e}")
         print(f"  Place FOIA files under: {foia_dir}")
-        print("  (download from https://www.justice.gov/epstein/foia)")
+        print("  (first published in the DOJ Epstein Library, https://www.justice.gov/epstein; not listed there as of December 2026)")
         return False
     except Exception as e:
         print(f"⚠ Error downloading FOIA files: {e}")
@@ -183,7 +183,7 @@ def setup_court_records(force=False):
     except ImportError as e:
         print(f"⚠ Court records downloader not bundled with this repo: {e}")
         print(f"  Place court records under: {court_records_dir}")
-        print("  (download from https://www.justice.gov/epstein/court-records)")
+        print("  (first published in the DOJ Epstein Library, https://www.justice.gov/epstein; not listed there as of December 2026)")
         return False
     except Exception as e:
         print(f"⚠ Error downloading court records: {e}")
@@ -798,9 +798,9 @@ Supported formats:
   Video: .mp4, .mov, .avi, .mkv, .webm, .m4v, .wmv
   
 Data Sources:
-  Court Records: https://www.justice.gov/epstein/court-records
+  Court Records: first published in the DOJ Epstein Library, https://www.justice.gov/epstein; not listed there as of December 2026
   DOJ Disclosures: https://www.justice.gov/epstein/doj-disclosures (Data Sets 1-12)
-  FOIA: https://www.justice.gov/epstein/foia
+  FOIA: first published in the DOJ Epstein Library, https://www.justice.gov/epstein; not listed there as of December 2026
         """
     )
     
